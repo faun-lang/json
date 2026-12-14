@@ -26,6 +26,11 @@ line to add to your package's `uses`.
 Push a version tag. The release workflow tests the library, bundles it,
 and publishes the bundle on the tag's release.
 
+Versions follow semver as Faun reads it for 0.x: a breaking change bumps
+the minor version, anything else (a new function, a fix, a documentation
+change) the patch version. Agents tag patch releases themselves when a merge
+changes what users see; the minor version and 1.0 are the owner's decision.
+
 ## Decisions
 
 - **Nothing is derived.** A codec is written out, one line for each
