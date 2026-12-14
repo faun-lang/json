@@ -8,7 +8,7 @@ package {
   }
 }
 
-import json {Json, DecodeError, Expected}
+import json {Json, Decode, DecodeError, Expected, MissingField, MissingIndex}
 
 order_text : Str
 order_text = "{\"id\":7,\"customer\":{\"name\":\"Ada\",\"city\":\"Leeds\"},"
@@ -17,31 +17,33 @@ order_text = "{\"id\":7,\"customer\":{\"name\":\"Ada\",\"city\":\"Leeds\"},"
 order : Json
 order = Json.from_str(order_text).ok_or(Json.Null)
 
-# `get` and `at` chain through `and_then`; either fails with `Err(Missing)`.
-expect order.get("customer").and_then(.get("name")) == Ok(Json.String("Ada"))
+# `get` and `at` chain through `and_then`, and a leaf decoder ends the path.
+# Each fails with a `DecodeError`, so the steps share one error type.
+expect order.get("customer").and_then(.get("name")).and_then(.string().result()) == Ok("Ada")
 expect order.get("items").and_then(.at(1)).and_then(.get("sku")) == Ok(Json.String("cake"))
-expect order.get("items").and_then(.at(5)) == Err(Missing)
-expect order.get("customer").and_then(.get("phone")) == Err(Missing)
+expect order.get("items").and_then(.at(5)) == Err(MissingIndex(5))
+expect order.get("customer").and_then(.get("phone")) == Err(MissingField("phone"))
 
-# A leaf's decoder turns the value into a Faun one, or says what it found
-# instead. `get` misses with `Missing` and a decoder fails with a
-# `DecodeError`, so a path that does both names its error.
+# The same path with `?`, one step a line.
 city : Json -> Result(Str, DecodeError)
 city(document) -> (
-  value = document.get("customer").and_then(.get("city")).err_as(Expected("a city"))?
+  customer = document.get("customer")?
+  value = customer.get("city")?
   value.string().result()
 )
 
 expect city(order) == Ok("Leeds")
-expect city(Json.Null) == Err(Expected("a city"))
-expect city(Json.from_str("{\"customer\":{\"city\":3}}").ok_or(Json.Null))
+expect city(Json.Null) == Err(Expected("object"))
+expect Json.decode_str("{\"customer\":{\"city\":3}}", |document| Decode.of_result(city(document)))
   == Err(Expected("string"))
 
-# Every quantity, summed.
+# Inside a decoder, `Decode.of_result` lets a path stand where a decoder is
+# wanted: here, each item's quantity.
 total : Json -> Result(Nat, DecodeError)
 total(document) -> (
-  items = document.get("items").err_as(Expected("items"))?
-  quantities = items.array(|item| item.get("qty").ok_or(Json.Null).nat()).result()?
+  items = document.get("items")?
+  quantity = |item| Decode.of_result(item.get("qty").and_then(.nat().result()))
+  quantities = items.array(quantity).result()?
   Ok(quantities.sum())
 )
 
@@ -59,7 +61,7 @@ app(input) -> (
   Json.from_str(text) is (
     Ok(document) then document.get("customer").and_then(.get("name")) is (
       Ok(name) then name.to_str()
-      Err(Missing) then "error: no customer name"
+      Err(error) then "error: ${error}"
     )
     Err(error) then "error: ${error}"
   )

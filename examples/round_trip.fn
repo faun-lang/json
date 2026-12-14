@@ -9,7 +9,7 @@ package {
   }
 }
 
-import json {Json, Fields, Decode, DecodeError, ParseError}
+import json {Json, Fields, Decode, DecodeError}
 
 Point : {x: Int, y: Int, label: Str}.(
   to_json : Point -> Json
@@ -34,13 +34,10 @@ Point : {x: Int, y: Int, label: Str}.(
   to_str : Point -> Str
 )
 
-# Text to a `Point`: parsing and decoding fail differently, and the caller
-# sees which.
-parse_point : Str -> Result(Point, [Unparsed(ParseError), Undecoded(DecodeError)])
-parse_point(text) -> (
-  value = Json.from_str(text).map_err(Unparsed)?
-  Point.from_json(value).result().map_err(Undecoded)
-)
+# Text to a `Point` in one step: `decode_str` parses and decodes, and either
+# failure is a `DecodeError`.
+parse_point : Str -> Result(Point, DecodeError)
+parse_point(text) -> Json.decode_str(text, Point.from_json)
 
 origin : Point
 origin = Point({x: 0, y: -3, label: "start"})
@@ -56,13 +53,13 @@ expect parse_point("{\"x\":1,\"y\":2}") == Ok(Point({x: 1, y: 2, label: ""}))
 
 # A missing member, a wrong kind, an unknown member and bad JSON are each
 # reported.
-expect parse_point("{\"x\":1}").to_str() == "Err(Undecoded(missing JSON field `y`))"
+expect parse_point("{\"x\":1}").to_str() == "Err(missing JSON field `y`)"
 expect parse_point("{\"x\":1,\"y\":\"2\"}").to_str()
-  == "Err(Undecoded(at field `y`: expected integer))"
+  == "Err(at field `y`: expected integer)"
 expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").to_str()
-  == "Err(Undecoded(unknown JSON field `z`))"
+  == "Err(unknown JSON field `z`)"
 expect parse_point("{\"x\":1,").to_str()
-  == "Err(Unparsed(unexpected end of JSON input at line 1, column 8))"
+  == "Err(unexpected end of JSON input at line 1, column 8)"
 
 # Reads a point from standard input and writes it back, or what was wrong.
 app : {stdin: List(U8), *} -> Str

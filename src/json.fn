@@ -48,6 +48,22 @@ Json : [
   expect Json.from_str(" [1, \"a\", null] ") == Ok(Array([Int(1), String("a"), Null]))
   expect Json.from_str("[1,]").is_err()
 
+  # Parses JSON text and decodes it by a decoder, or returns the
+  # `DecodeError` of either step.
+  #
+  # Text that is not JSON fails with `InvalidJson` and its `ParseError`. See
+  # also `from_str`, which only parses.
+  decode_str : (Str, Json -> Decode(a)) -> Result(a, DecodeError)
+  decode_str(text, decode) -> (
+    value = from_str(text).map_err(InvalidJson)?
+    decode(value).result()
+  )
+  expect Json.decode_str("[1, 2]", .array(Json.nat)) == Ok([1, 2])
+  expect Json.decode_str("[1, -2]", .array(Json.nat))
+    == Err(AtIndex(1, Expected("natural number")))
+  expect Json.decode_str("[1,", Json.nat).map_err(.to_str())
+    == Err("unexpected end of JSON input at line 1, column 4")
+
   # Renders the tree as compact JSON text, every member and element in order.
   #
   # A `Float` is written as `F64.to_str` writes it, which parses back as the
@@ -79,26 +95,36 @@ Json : [
 
   # Reading a tree without decoding it --------------------------------------
 
-  # Returns an object's member with the given name, or `Err(Missing)` when there
-  # is none or the value is not an object.
+  # Returns an object's member with the given name, or `Err(MissingField)`
+  # when there is none.
   #
-  # Of a name written twice, the first is returned. See also `at`.
-  get : (Json, Str) -> Result(Json, [Missing])
+  # A value that is not an object fails with `Expected("object")`. Of a name
+  # written twice, the first is returned. Its error is a `DecodeError`, as a
+  # leaf decoder's is, so a path of `get`, `at` and a decoder chains with
+  # `and_then` or `?`. See also `at`.
+  get : (Json, Str) -> Result(Json, DecodeError)
   get(Object(members), name) -> members
     .find(|(key, _)| key == name)
     .map_ok(|(_, member)| member)
-    .err_as(Missing)
-  get(_, _) -> Err(Missing)
+    .err_as(MissingField(name))
+  get(_, _) -> Err(Expected("object"))
   expect Object([("a", Int(1))]).get("a") == Ok(Int(1))
-  expect Object([("a", Int(1))]).get("b") == Err(Missing)
+  expect Object([("a", Int(1))]).get("b") == Err(MissingField("b"))
+  expect Int(1).get("a") == Err(Expected("object"))
+  expect Object([("a", Object([("b", Int(2))]))]).get("a").and_then(.get("b")).and_then(.int().result())
+    == Ok(2)
 
   # Returns an array's element at an index, counting from zero, or
-  # `Err(Missing)` when the index is past the end or the value is not an array.
-  at : (Json, Nat) -> Result(Json, [Missing])
-  at(Array(values), index) -> values.get(index).err_as(Missing)
-  at(_, _) -> Err(Missing)
+  # `Err(MissingIndex)` when the index is past the end.
+  #
+  # A value that is not an array fails with `Expected("array")`. See also
+  # `get`.
+  at : (Json, Nat) -> Result(Json, DecodeError)
+  at(Array(values), index) -> values.get(index).err_as(MissingIndex(index))
+  at(_, _) -> Err(Expected("array"))
   expect Array([Int(5), Int(6)]).at(1) == Ok(Int(6))
-  expect Array([Int(5)]).at(1) == Err(Missing)
+  expect Array([Int(5)]).at(1) == Err(MissingIndex(1))
+  expect Null.at(0) == Err(Expected("array"))
 
   # Decoding a tree ----------------------------------------------------------
 
@@ -167,7 +193,7 @@ Json : [
   #
   # The converter's error is the decode's error, unchanged.
   string_as : (Json, Str -> Result(a, DecodeError)) -> Decode(a)
-  string_as(String(text), convert) -> accepted(convert(text))
+  string_as(String(text), convert) -> Decode.of_result(convert(text))
   string_as(_, _) -> Failed(Expected("string"))
 
   # Decodes an array, each element by a decoder, or fails with
@@ -298,23 +324,27 @@ Problem : [
 DecodeError : [
   Expected(Str),
   MissingField(Str),
+  MissingIndex(Nat),
   DuplicateField(Str),
   UnknownField(Str),
   OverlappingFields,
   AtField(Str, DecodeError),
   AtIndex(Nat, DecodeError),
-  InvalidValue(Str)
+  InvalidValue(Str),
+  InvalidJson(ParseError)
 ].(
   # Describes the error, its path first, as `at field `x`: expected integer`.
   to_str : DecodeError -> Str
   to_str(Expected(kind)) -> "expected ${kind}"
   to_str(MissingField(name)) -> "missing JSON field `${name}`"
+  to_str(MissingIndex(index)) -> "missing JSON array index ${index}"
   to_str(DuplicateField(name)) -> "JSON field `${name}` appears more than once"
   to_str(UnknownField(name)) -> "unknown JSON field `${name}`"
   to_str(OverlappingFields) -> "two decoders claimed the same JSON field"
   to_str(AtField(name, inner)) -> "at field `${name}`: ${inner}"
   to_str(AtIndex(index, inner)) -> "at array index ${index}: ${inner}"
   to_str(InvalidValue(message)) -> message
+  to_str(InvalidJson(error)) -> error.to_str()
 
   # Returns whether two decode errors are the same.
   equals : (DecodeError, DecodeError) -> Bool
@@ -343,6 +373,16 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   result : Decode(a) -> Result(a, DecodeError)
   result(Failed(error)) -> Err(error)
   result(Decoded(value, _)) -> Ok(value)
+
+  # Turns a result into a decode, so a path read with `get` and `at` can stand
+  # where a decoder is wanted, as inside `array`.
+  of_result : Result(a, DecodeError) -> Decode(a)
+  of_result(Ok(value)) -> Decoded(value, [])
+  of_result(Err(error)) -> Failed(error)
+  expect Decode.of_result(Ok(1)).result() == Ok(1)
+  expect Array([Object([("n", Int(4))])])
+    .array(|item| Decode.of_result(item.get("n").and_then(.nat().result())))
+    .result() == Ok([4])
 
   # Chooses the next decode by what an earlier one found, as a tagged union
   # reads its tag and then its fields.
@@ -714,9 +754,6 @@ fitted : (Result(a, [TooBig]), Str) -> Decode(a)
 fitted(Ok(value), _) -> Decoded(value, [])
 fitted(Err(TooBig), kind) -> Failed(Expected(kind))
 
-accepted : Result(a, DecodeError) -> Decode(a)
-accepted(Ok(value)) -> Decoded(value, [])
-accepted(Err(error)) -> Failed(error)
 
 # The second stage of `and_then`, holding the first stage's claims.
 claimed : (Decode(b), List(Nat)) -> Decode(b)
@@ -869,7 +906,7 @@ expect Json.object([("a", Array([Int(1), Int(2)])), ("b", Object([])), ("c", Arr
 
 # A tree is read without decoding by name and index, each step a `Result`
 # that `?` passes on.
-first_user_name : Json -> Result(Json, [Missing])
+first_user_name : Json -> Result(Json, DecodeError)
 first_user_name(document) -> (
   users = document.get("users")?
   first = users.at(0)?
@@ -877,7 +914,7 @@ first_user_name(document) -> (
 )
 
 expect Json.from_str("{\"users\":[{\"name\":\"Ada\"}]}").map_ok(first_user_name) == Ok(Ok(String("Ada")))
-expect Object([]).get("x") == Err(Missing) & Array([Null]).at(1) == Err(Missing) & Null.get("x") == Err(Missing)
+expect Object([]).get("x") == Err(MissingField("x")) & Array([Null]).at(1) == Err(MissingIndex(1))
 
 # A strict object rejects a member nothing read, a second of a name read as
 # written twice; a loose one reads the first. Reading one member twice is
