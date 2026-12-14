@@ -4,19 +4,54 @@ JSON for [Faun](https://github.com/faun-lang/faun), as RFC 8259 writes it:
 parse JSON text into a `Json` tree, render a tree as text, and decode a
 tree into your own types or build one from them.
 
-```ruby
-import json {Json, Int, String, Array, Object}
+A record is written out to JSON and read back by a codec of one line a
+member:
 
-expect Json.from_str("[1, \"a\"]") == Ok(Array([Int(1), String("a")]))
-expect Object([("n", Int(2))]).to_str() == "{\"n\":2}"
+```ruby
+import json {Json, Fields, Decode}
+
+Point : {x: Int, y: Int}.(
+  to_json : Point -> Json
+  to_json(Point(point)) -> Json.object([
+    ("x", Json.of_int(point.x)),
+    ("y", Json.of_int(point.y)),
+  ])
+
+  from_json : Json -> Decode(Point)
+  from_json(value) -> (
+    fields = Fields.of(value)
+    fields.finish(Decode.sequence({
+      x: fields.int("x").required(),
+      y: fields.int("y").required(),
+    })).map(Point)
+  )
+
+  equals : (Point, Point) -> Bool
+)
+
+expect Point({x: 1, y: -2}).to_json().to_str() == "{\"x\":1,\"y\":-2}"
+expect Json.from_str("{\"x\":1,\"y\":-2}").map_ok(|value| Point.from_json(value).result())
+  == Ok(Ok(Point({x: 1, y: -2})))
 ```
 
-The API and its `expect` examples are in [`src/json.fn`](src/json.fn).
-[`examples/basic.fn`](examples/basic.fn) shows a record codec, a tagged
-union, a record that contains other codecs, maps, `null`, and the round
-trip that checks a codec.
+A document can also be read without a type for it, and a parse error says
+where it stopped:
 
-## Using it
+```ruby
+document : Json
+document = Json.from_str("{\"user\":{\"tags\":[\"a\",\"b\"]}}").ok_or(Json.Null)
+
+expect document.get("user").and_then(.get("tags")).and_then(.at(1)) == Ok(Json.String("b"))
+expect Json.from_str("[1,]").map_err(.to_str()) == Err("unexpected JSON token at line 1, column 4")
+```
+
+[`examples/round_trip.fn`](examples/round_trip.fn) has the record round
+trip and its errors, [`examples/nested.fn`](examples/nested.fn) reads nested
+values, and [`examples/basic.fn`](examples/basic.fn) shows a tagged union, a
+record holding other codecs, maps and `null`. The
+[documentation](https://faun-lang.github.io/json/) lists the API.
+
+## How to add to your project
 
 Each [release](https://github.com/faun-lang/json/releases)'s notes give the
 line to add to your package's `uses`.
@@ -24,7 +59,8 @@ line to add to your package's `uses`.
 ## Releasing
 
 Push a version tag. The release workflow tests the library, bundles it,
-and publishes the bundle on the tag's release.
+publishes the bundle on the tag's release, and publishes the documentation
+that `faun docs` writes to GitHub Pages.
 
 Versions follow semver as Faun reads it for 0.x: a breaking change bumps
 the minor version, anything else (a new function, a fix, a documentation
@@ -63,7 +99,3 @@ changes what users see; the minor version and 1.0 are the owner's decision.
   nearest `F64`.
 - **A float that is not finite is written `null`,** since it has no JSON
   spelling.
-
-## License
-
-[Zero-Clause BSD](LICENSE).
