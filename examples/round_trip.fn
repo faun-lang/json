@@ -1,0 +1,77 @@
+# A record written to JSON and read back. `to_json` builds an object a member
+# at a time; `from_json` reads each member by name and rejects any it did not
+# read. The round trip, encode then decode, checks that both sides spell each
+# key alike.
+
+package {
+  uses: {
+    json: "../src/json"
+  }
+}
+
+import json {Json, Fields, Decode, DecodeError, ParseError}
+
+Point : {x: Int, y: Int, label: Str}.(
+  to_json : Point -> Json
+  to_json(Point(point)) -> Json.object([
+    ("x", Json.of_int(point.x)),
+    ("y", Json.of_int(point.y)),
+    ("label", Json.of_str(point.label)),
+  ])
+
+  from_json : Json -> Decode(Point)
+  from_json(value) -> (
+    fields = Fields.of(value)
+    fields.finish(Decode.sequence({
+      x: fields.int("x").required(),
+      y: fields.int("y").required(),
+      label: fields.string("label").default(""),
+    })).map(Point)
+  )
+
+  equals : (Point, Point) -> Bool
+
+  to_str : Point -> Str
+)
+
+# Text to a `Point`: parsing and decoding fail differently, and the caller
+# sees which.
+parse_point : Str -> Result(Point, [Unparsed(ParseError), Undecoded(DecodeError)])
+parse_point(text) -> (
+  value = Json.from_str(text).map_err(Unparsed)?
+  Point.from_json(value).result().map_err(Undecoded)
+)
+
+origin : Point
+origin = Point({x: 0, y: -3, label: "start"})
+
+# Serializing writes the members in the order `to_json` lists them.
+expect origin.to_json().to_str() == "{\"x\":0,\"y\":-3,\"label\":\"start\"}"
+
+# Parsing the text back gives the same record.
+expect parse_point(origin.to_json().to_str()) == Ok(origin)
+
+# A member with a default may be left out.
+expect parse_point("{\"x\":1,\"y\":2}") == Ok(Point({x: 1, y: 2, label: ""}))
+
+# A missing member, a wrong kind, an unknown member and bad JSON are each
+# reported.
+expect parse_point("{\"x\":1}").to_str() == "Err(Undecoded(missing JSON field `y`))"
+expect parse_point("{\"x\":1,\"y\":\"2\"}").to_str()
+  == "Err(Undecoded(at field `y`: expected integer))"
+expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").to_str()
+  == "Err(Undecoded(unknown JSON field `z`))"
+expect parse_point("{\"x\":1,").to_str()
+  == "Err(Unparsed(unexpected end of JSON input at line 1, column 8))"
+
+# Reads a point from standard input and writes it back, or what was wrong.
+app : {stdin: List(U8), *} -> Str
+app(input) -> (
+  Str.from_utf8(input.stdin) is Ok(text) else return "error: standard input is not UTF-8"
+  parse_point(text) is (
+    Ok(point) then point.to_json().pretty()
+    Err(error) then "error: ${error}"
+  )
+)
+
+main!(host) -> host.run_stdin!(app)
