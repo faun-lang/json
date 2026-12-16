@@ -295,15 +295,15 @@ ParseError : {problem: Problem, line: Nat, column: Nat}.(
 
   # Returns what stopped parsing.
   problem : ParseError -> Problem
-  problem(error) -> error.problem
+  problem(ParseError(error)) -> error.problem
 
   # Returns the line parsing stopped at, counted from one.
   line : ParseError -> Nat
-  line(error) -> error.line
+  line(ParseError(error)) -> error.line
 
   # Returns the column parsing stopped at, in characters counted from one.
   column : ParseError -> Nat
-  column(error) -> error.column
+  column(ParseError(error)) -> error.column
 
   # Returns whether two parse errors are the same problem at the same place.
   equals : (ParseError, ParseError) -> Bool
