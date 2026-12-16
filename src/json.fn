@@ -184,9 +184,15 @@ Json : [
   # An integer is rounded to the nearest `F64`.
   f64 : Json -> Decode(F64)
   f64(Float(x)) -> Decoded(x, [])
-  f64(Int(n)) -> Decoded(F64.of_int(n), [])
+  f64(Int(n)) -> (
+    magnitude = F64.of_decimal(n.abs(), 0)
+    Decoded(if n.is_negative() then magnitude.neg() else magnitude, [])
+  )
   f64(_) -> Failed(Expected("number"))
   expect Int(2).f64().result() == Ok(2.0)
+  expect Int(9007199254740993).f64().result() == Ok(9007199254740992.0)
+  expect Int(-9007199254740993).f64().result() == Ok(-9007199254740992.0)
+  expect Int(Int.of_nat(10.pow(400))).f64().result() == Ok(F64.infinity)
 
   # Decodes a string through a converter, such as a tag's own reader, or fails
   # with `Expected("string")`.
