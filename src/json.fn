@@ -293,6 +293,18 @@ ParseError : {problem: Problem, line: Nat, column: Nat}.(
   to_str : ParseError -> Str
   to_str(ParseError({problem, line, column})) -> "${problem} at line ${line}, column ${column}"
 
+  # Returns what stopped parsing.
+  problem : ParseError -> Problem
+  problem(error) -> error.problem
+
+  # Returns the line parsing stopped at, counted from one.
+  line : ParseError -> Nat
+  line(error) -> error.line
+
+  # Returns the column parsing stopped at, in characters counted from one.
+  column : ParseError -> Nat
+  column(error) -> error.column
+
   # Returns whether two parse errors are the same problem at the same place.
   equals : (ParseError, ParseError) -> Bool
 )
