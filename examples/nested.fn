@@ -53,6 +53,7 @@ expect total(order) == Ok(3)
 expect Json.from_str("{\"id\": 7,}").map_err(.to_str())
   == Err("unexpected JSON token at line 1, column 10")
 expect Json.from_str("[1, 2").is_err()
+expect Json.from_str("[1,\n 2,]").map_err(|error| (error.line(), error.column())) == Err((2, 4))
 
 # The customer's name from the JSON on standard input, or what was wrong.
 app : {stdin: List(U8), *} -> Str
