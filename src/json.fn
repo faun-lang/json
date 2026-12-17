@@ -379,8 +379,8 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   sequence : (Decode(a), Decode(b), (a, b) -> c) -> Decode(c)
   sequence(Failed(error), _, _) -> Failed(error)
   sequence(_, Failed(error), _) -> Failed(error)
-  sequence(Decoded(a, used_a), Decoded(b, used_b), combine) ->
-    Decoded(combine(a, b), used_a.concat(used_b))
+  sequence(Decoded(x, used_x), Decoded(y, used_y), combine) ->
+    Decoded(combine(x, y), used_x.concat(used_y))
 
   # Applies a function to a decoded value, keeping a failure as it is.
   map : (Decode(a), a -> b) -> Decode(b)
