@@ -54,12 +54,12 @@ expect parse_point("{\"x\":1,\"y\":2}") == Ok(Point({x: 1, y: 2, label: ""}))
 # A missing member, a wrong kind, an unknown member and bad JSON are each
 # reported.
 expect parse_point("{\"x\":1}").to_str() == "Err(missing JSON field `y`)"
-expect parse_point("{\"x\":1,\"y\":\"2\"}").to_str()
-  == "Err(at field `y`: expected integer)"
-expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").to_str()
-  == "Err(unknown JSON field `z`)"
-expect parse_point("{\"x\":1,").to_str()
-  == "Err(unexpected end of JSON input at line 1, column 8)"
+expect parse_point("{\"x\":1,\"y\":\"2\"}").to_str() ==
+  "Err(at field `y`: expected integer)"
+expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").to_str() ==
+  "Err(unknown JSON field `z`)"
+expect parse_point("{\"x\":1,").to_str() ==
+  "Err(unexpected end of JSON input at line 1, column 8)"
 
 # Reads a point from standard input and writes it back, or what was wrong.
 app : {stdin: List(U8), *} -> Str
