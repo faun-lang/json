@@ -804,7 +804,7 @@ marked : (List(Nat), List(Bool)) -> Result(List(Bool), [Overlap])
 marked([], marks) -> Ok(marks)
 marked([place, *rest], marks)
   if marks.get(place).ok_or(False) then Err(Overlap)
-  else marked(rest, marks.put(place, True))
+  else marked(rest, marks.set(place, True))
 
 # Why the first member not marked was not read, `read` holding the names of
 # those before it that were.
