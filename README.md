@@ -31,8 +31,8 @@ Point : {x: Int, y: Int}.(
 
 expect Point({x: 1, y: -2}).to_json().to_str() == "{\"x\":1,\"y\":-2}"
 expect Json.decode_str("{\"x\":1,\"y\":-2}", Point.from_json) == Ok(Point({x: 1, y: -2}))
-expect Json.decode_str("{\"x\":1}", Point.from_json).map_err(.to_str())
-  == Err("missing JSON field `y`")
+expect Json.decode_str("{\"x\":1}", Point.from_json).map_err(.to_str()) ==
+  Err("missing JSON field `y`")
 ```
 
 A document can also be read without a type for it. `get`, `at` and a leaf
@@ -43,12 +43,12 @@ error says where it stopped:
 document : Json
 document = Json.from_str("{\"user\":{\"tags\":[\"a\",\"b\"]}}").ok_or(Json.Null)
 
-expect document.get("user").and_then(.get("tags")).and_then(.at(1)).and_then(.string().result())
-  == Ok("b")
-expect document.get("user").and_then(.get("name")).map_err(.to_str())
-  == Err("missing JSON field `name`")
-expect Json.decode_str("[1,]", Json.nat).map_err(.to_str())
-  == Err("unexpected JSON token at line 1, column 4")
+expect document.get("user").and_then(.get("tags")).and_then(.at(1)).and_then(.string().result()) ==
+  Ok("b")
+expect document.get("user").and_then(.get("name")).map_err(.to_str()) ==
+  Err("missing JSON field `name`")
+expect Json.decode_str("[1,]", Json.nat).map_err(.to_str()) ==
+  Err("unexpected JSON token at line 1, column 4")
 ```
 
 [`examples/round_trip.fn`](examples/round_trip.fn) has the record round

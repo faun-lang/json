@@ -34,8 +34,8 @@ city(document) -> (
 
 expect city(order) == Ok("Leeds")
 expect city(Json.Null) == Err(Expected("object"))
-expect Json.decode_str("{\"customer\":{\"city\":3}}", |document| Decode.of_result(city(document)))
-  == Err(Expected("string"))
+expect Json.decode_str("{\"customer\":{\"city\":3}}", |document| Decode.of_result(city(document))) ==
+  Err(Expected("string"))
 
 # Inside a decoder, `Decode.of_result` lets a path stand where a decoder is
 # wanted: here, each item's quantity.
@@ -50,8 +50,8 @@ total(document) -> (
 expect total(order) == Ok(3)
 
 # A parse error says what stopped parsing and where.
-expect Json.from_str("{\"id\": 7,}").map_err(.to_str())
-  == Err("unexpected JSON token at line 1, column 10")
+expect Json.from_str("{\"id\": 7,}").map_err(.to_str()) ==
+  Err("unexpected JSON token at line 1, column 10")
 expect Json.from_str("[1, 2").is_err()
 expect Json.from_str("[1,\n 2,]").map_err(|error| (error.line(), error.column())) == Err((2, 4))
 

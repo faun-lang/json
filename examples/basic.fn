@@ -127,19 +127,19 @@ expect sample.to_json().to_str() == log_text
 expect Log.from_json(sample.to_json()).result() == Ok(sample)
 
 # Members with a default may be left out.
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1}}")
-  == Ok(Log({owner: User({display_name: "A", age: 1, balance: 0, active: False, scores: []}), events: []}))
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1}}") ==
+  Ok(Log({owner: User({display_name: "A", age: 1, balance: 0, active: False, scores: []}), events: []}))
 
 # A member nothing reads, and a member written twice, are rejected, and a
 # failure inside says where it is.
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"extra\":1}").to_str()
-  == "Err(Undecoded(unknown JSON field `extra`))"
-expect read_log("{\"owner\":{\"name\":\"A\",\"name\":\"B\",\"age\":1}}").to_str()
-  == "Err(Undecoded(at field `owner`: JSON field `name` appears more than once))"
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"events\":[{\"type\":\"quit\"},{\"type\":\"click\",\"x\":70000,\"y\":9}]}").to_str()
-  == "Err(Undecoded(at field `events`: at array index 1: at field `x`: expected u16))"
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1,}}").to_str()
-  == "Err(Unparsed(unexpected JSON token at line 1, column 30))"
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"extra\":1}").to_str() ==
+  "Err(Undecoded(unknown JSON field `extra`))"
+expect read_log("{\"owner\":{\"name\":\"A\",\"name\":\"B\",\"age\":1}}").to_str() ==
+  "Err(Undecoded(at field `owner`: JSON field `name` appears more than once))"
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"events\":[{\"type\":\"quit\"},{\"type\":\"click\",\"x\":70000,\"y\":9}]}").to_str() ==
+  "Err(Undecoded(at field `events`: at array index 1: at field `x`: expected u16))"
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1,}}").to_str() ==
+  "Err(Unparsed(unexpected JSON token at line 1, column 30))"
 
 # A tag spelled as a string is read by the tag's own reader.
 Level : [Low, High].(

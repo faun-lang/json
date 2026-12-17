@@ -59,10 +59,10 @@ Json : [
     decode(value).result()
   )
   expect Json.decode_str("[1, 2]", .array(Json.nat)) == Ok([1, 2])
-  expect Json.decode_str("[1, -2]", .array(Json.nat))
-    == Err(AtIndex(1, Expected("natural number")))
-  expect Json.decode_str("[1,", Json.nat).map_err(.to_str())
-    == Err("unexpected end of JSON input at line 1, column 4")
+  expect Json.decode_str("[1, -2]", .array(Json.nat)) ==
+    Err(AtIndex(1, Expected("natural number")))
+  expect Json.decode_str("[1,", Json.nat).map_err(.to_str()) ==
+    Err("unexpected end of JSON input at line 1, column 4")
 
   # Renders the tree as compact JSON text, every member and element in order.
   #
@@ -111,8 +111,8 @@ Json : [
   expect Object([("a", Int(1))]).get("a") == Ok(Int(1))
   expect Object([("a", Int(1))]).get("b") == Err(MissingField("b"))
   expect Int(1).get("a") == Err(Expected("object"))
-  expect Object([("a", Object([("b", Int(2))]))]).get("a").and_then(.get("b")).and_then(.int().result())
-    == Ok(2)
+  expect Object([("a", Object([("b", Int(2))]))]).get("a").and_then(.get("b")).and_then(.int().result()) ==
+    Ok(2)
 
   # Returns an array's element at an index, counting from zero, or
   # `Err(MissingIndex)` when the index is past the end.
@@ -916,11 +916,11 @@ expect stops("\"a\nb\"", InvalidString, 1, 3)
 
 # Rendering writes what parsing reads, and a float that is not finite as
 # `null`, which JSON has in place of it.
-expect Json.object([("a", Array([Int(1), Float(0.5), Null])), ("b", String("q\"\n"))]).to_str()
-  == "{\"a\":[1,0.5,null],\"b\":\"q\\\"\\n\"}"
+expect Json.object([("a", Array([Int(1), Float(0.5), Null])), ("b", String("q\"\n"))]).to_str() ==
+  "{\"a\":[1,0.5,null],\"b\":\"q\\\"\\n\"}"
 expect Float(F64.infinity).to_str() == "null" & Float(1.0e21).to_str() == "1.0e21"
-expect Json.object([("a", Array([Int(1), Int(2)])), ("b", Object([])), ("c", Array([]))]).pretty()
-  == "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {},\n  \"c\": []\n}"
+expect Json.object([("a", Array([Int(1), Int(2)])), ("b", Object([])), ("c", Array([]))]).pretty() ==
+  "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {},\n  \"c\": []\n}"
 
 # A tree is read without decoding by name and index, each step a `Result`
 # that `?` passes on.
