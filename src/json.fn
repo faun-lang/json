@@ -415,22 +415,22 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
 
 # One member looked for: absent, found and decoded, or found and rejected.
 # `required`, `default` and `opt` say what an absent one means.
-Field(a) : [Missing(Str), Value(Nat, a), Failed(DecodeError)].(
+Field(a) : [Absent(Str), Value(Nat, a), Failed(DecodeError)].(
   # Returns the member's decode, or fails with `MissingField` when it is absent.
   required : Field(a) -> Decode(a)
-  required(Missing(name)) -> Decode.Failed(MissingField(name))
+  required(Absent(name)) -> Decode.Failed(MissingField(name))
   required(Value(place, value)) -> Decoded(value, [place])
   required(Failed(error)) -> Decode.Failed(error)
 
   # Returns the member's decode, or the default when it is absent.
   default : (Field(a), a) -> Decode(a)
-  default(Missing(_), fallback) -> Decoded(fallback, [])
+  default(Absent(_), fallback) -> Decoded(fallback, [])
   default(Value(place, value), _) -> Decoded(value, [place])
   default(Failed(error), _) -> Decode.Failed(error)
 
   # Returns the member's decode as `Ok`, or `Err(Missing)` when it is absent.
   opt : Field(a) -> Decode(Result(a, [Missing]))
-  opt(Missing(_)) -> Decoded(Err(Missing), [])
+  opt(Absent(_)) -> Decoded(Err(Missing), [])
   opt(Value(place, value)) -> Decoded(Ok(value), [place])
   opt(Failed(error)) -> Decode.Failed(error)
 )
@@ -780,7 +780,7 @@ claimed(Decoded(value, used_b), used_a) -> Decoded(value, used_a.concat(used_b))
 
 # The first member named `wanted`, from place `at`, by `decode`.
 scan_field : (List((Str, Json)), Str, Json -> Decode(a), Nat) -> Field(a)
-scan_field([], wanted, _, _) -> Missing(wanted)
+scan_field([], wanted, _, _) -> Absent(wanted)
 scan_field([(name, value), *_], wanted, decode, at) if name == wanted then found_field(decode(value), wanted, at)
 scan_field([_, *rest], wanted, decode, at) -> scan_field(rest, wanted, decode, at + 1)
 
