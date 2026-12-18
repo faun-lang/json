@@ -30,8 +30,6 @@ Point : {x: Int, y: Int, label: Str}.(
   )
 
   equals : (Point, Point) -> Bool
-
-  to_str : Point -> Str
 )
 
 # Text to a `Point` in one step: `decode_str` parses and decodes, and either
@@ -43,23 +41,23 @@ origin : Point
 origin = Point({x: 0, y: -3, label: "start"})
 
 # Serializing writes the members in the order `to_json` lists them.
-expect origin.to_json().to_str() == "{\"x\":0,\"y\":-3,\"label\":\"start\"}"
+expect origin.to_json().encode() == "{\"x\":0,\"y\":-3,\"label\":\"start\"}"
 
 # Parsing the text back gives the same record.
-expect parse_point(origin.to_json().to_str()) == Ok(origin)
+expect parse_point(origin.to_json().encode()) == Ok(origin)
 
 # A member with a default may be left out.
 expect parse_point("{\"x\":1,\"y\":2}") == Ok(Point({x: 1, y: 2, label: ""}))
 
 # A missing member, a wrong kind, an unknown member and bad JSON are each
 # reported.
-expect parse_point("{\"x\":1}").to_str() == "Err(missing JSON field `y`)"
-expect parse_point("{\"x\":1,\"y\":\"2\"}").to_str() ==
-  "Err(at field `y`: expected integer)"
-expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").to_str() ==
-  "Err(unknown JSON field `z`)"
-expect parse_point("{\"x\":1,").to_str() ==
-  "Err(unexpected end of JSON input at line 1, column 8)"
+expect parse_point("{\"x\":1}").map_err(.message()) == Err("missing JSON field `y`")
+expect parse_point("{\"x\":1,\"y\":\"2\"}").map_err(.message()) ==
+  Err("at field `y`: expected integer")
+expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").map_err(.message()) ==
+  Err("unknown JSON field `z`")
+expect parse_point("{\"x\":1,").map_err(.message()) ==
+  Err("unexpected end of JSON input at line 1, column 8")
 
 # Reads a point from standard input and writes it back, or what was wrong.
 app : {stdin: List(U8), *} -> Str
@@ -67,7 +65,7 @@ app(input) -> (
   Str.from_utf8(input.stdin) is Ok(text) else return "error: standard input is not UTF-8"
   parse_point(text) is (
     Ok(point) then point.to_json().pretty()
-    Err(error) then "error: ${error}"
+    Err(error) then "error: ${error.message()}"
   )
 )
 

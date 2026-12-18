@@ -43,8 +43,6 @@ User : {
   ])
 
   equals : (User, User) -> Bool
-
-  to_str : User -> Str
 )
 
 # A tagged union rides an object whose `"type"` member says which variant it
@@ -75,8 +73,6 @@ Event : [Click(U16, U16), Scroll(Int), Quit].(
   to_json(Quit) -> Json.object([("type", Json.of_str("quit"))])
 
   equals : (Event, Event) -> Bool
-
-  to_str : Event -> Str
 )
 
 # A record of the two above. `fields.decode("owner")` reads a `User`
@@ -98,8 +94,6 @@ Log : {owner: User, events: List(Event)}.(
   ])
 
   equals : (Log, Log) -> Bool
-
-  to_str : Log -> Str
 )
 
 # Text to a `Log` and back: parsing and decoding fail differently, and the
@@ -109,6 +103,11 @@ read_log(text) -> (
   value = Json.from_str(text).map_err(Unparsed)?
   Log.from_json(value).result().map_err(Undecoded)
 )
+
+# What went wrong, in words.
+message : [Unparsed(ParseError), Undecoded(DecodeError)] -> Str
+message(Unparsed(error)) -> error.message()
+message(Undecoded(error)) -> error.message()
 
 ada : User
 ada = User({display_name: "Ada", age: 37, balance: -4, active: True, scores: [3, 5]})
@@ -123,7 +122,7 @@ sample = Log({owner: ada, events: [Click(3, 9), Scroll(-2), Quit]})
 # Decoding then encoding gives back the text, and encoding then decoding the
 # value: the round trip that catches a wire name misspelled one way.
 expect read_log(log_text) == Ok(sample)
-expect sample.to_json().to_str() == log_text
+expect sample.to_json().encode() == log_text
 expect Log.from_json(sample.to_json()).result() == Ok(sample)
 
 # Members with a default may be left out.
@@ -132,14 +131,14 @@ expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1}}") ==
 
 # A member nothing reads, and a member written twice, are rejected, and a
 # failure inside says where it is.
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"extra\":1}").to_str() ==
-  "Err(Undecoded(unknown JSON field `extra`))"
-expect read_log("{\"owner\":{\"name\":\"A\",\"name\":\"B\",\"age\":1}}").to_str() ==
-  "Err(Undecoded(at field `owner`: JSON field `name` appears more than once))"
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"events\":[{\"type\":\"quit\"},{\"type\":\"click\",\"x\":70000,\"y\":9}]}").to_str() ==
-  "Err(Undecoded(at field `events`: at array index 1: at field `x`: expected u16))"
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1,}}").to_str() ==
-  "Err(Unparsed(unexpected JSON token at line 1, column 30))"
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"extra\":1}").map_err(message) ==
+  Err("unknown JSON field `extra`")
+expect read_log("{\"owner\":{\"name\":\"A\",\"name\":\"B\",\"age\":1}}").map_err(message) ==
+  Err("at field `owner`: JSON field `name` appears more than once")
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"events\":[{\"type\":\"quit\"},{\"type\":\"click\",\"x\":70000,\"y\":9}]}").map_err(message) ==
+  Err("at field `events`: at array index 1: at field `x`: expected u16")
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1,}}").map_err(message) ==
+  Err("unexpected JSON token at line 1, column 30")
 
 # A tag spelled as a string is read by the tag's own reader.
 Level : [Low, High].(
@@ -149,12 +148,10 @@ Level : [Low, High].(
   from_str(other) -> Err(InvalidValue("unknown level `${other}`"))
 
   equals : (Level, Level) -> Bool
-
-  to_str : Level -> Str
 )
 
 expect String("high").string_as(Level.from_str).result() == Ok(High)
-expect String("warm").string_as(Level.from_str).result().to_str() == "Err(unknown level `warm`)"
+expect String("warm").string_as(Level.from_str).result() == Err(InvalidValue("unknown level `warm`"))
 
 # An object used as a map, and a member that may be `null`.
 Prices : {currency: Str, prices: Map(Str, F64), discount: Result(F64, [Missing])}.(
@@ -187,7 +184,7 @@ app(input) -> (
   Str.from_utf8(input.stdin) is Ok(text) else return "error: standard input is not UTF-8"
   read_log(text) is (
     Ok(log) then log.to_json().pretty()
-    Err(error) then "error: ${error}"
+    Err(error) then "error: ${message(error)}"
   )
 )
 

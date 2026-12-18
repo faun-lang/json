@@ -29,9 +29,9 @@ Point : {x: Int, y: Int}.(
   equals : (Point, Point) -> Bool
 )
 
-expect Point({x: 1, y: -2}).to_json().to_str() == "{\"x\":1,\"y\":-2}"
+expect Point({x: 1, y: -2}).to_json().encode() == "{\"x\":1,\"y\":-2}"
 expect Json.decode_str("{\"x\":1,\"y\":-2}", Point.from_json) == Ok(Point({x: 1, y: -2}))
-expect Json.decode_str("{\"x\":1}", Point.from_json).map_err(.to_str()) ==
+expect Json.decode_str("{\"x\":1}", Point.from_json).map_err(.message()) ==
   Err("missing JSON field `y`")
 ```
 
@@ -45,9 +45,9 @@ document = Json.from_str("{\"user\":{\"tags\":[\"a\",\"b\"]}}").ok_or(Json.Null)
 
 expect document.get("user").and_then(.get("tags")).and_then(.at(1)).and_then(.string().result()) ==
   Ok("b")
-expect document.get("user").and_then(.get("name")).map_err(.to_str()) ==
+expect document.get("user").and_then(.get("name")).map_err(.message()) ==
   Err("missing JSON field `name`")
-expect Json.decode_str("[1,]", Json.nat).map_err(.to_str()) ==
+expect Json.decode_str("[1,]", Json.nat).map_err(.message()) ==
   Err("unexpected JSON token at line 1, column 4")
 ```
 
@@ -78,8 +78,13 @@ changes what users see; the minor version and 1.0 are the owner's decision.
 - **Nothing is derived.** A codec is written out, one line for each
   member. It states every wire name, default and kind, so renaming a
   field in Faun does not change the format. A type's own decoder is found
-  by its type through a `where` bound, as `to_str` is, so codecs compose
+  by its type through a `where` bound, as `inspect` is, so codecs compose
   and the library blesses no protocol.
+- **Text is named for what it is.** `encode` writes a tree as JSON
+  text, and an error's `message` describes it in words. Neither is
+  `inspect`, which writes a value as Faun source does, so a `Json` or an
+  error is not spliced into a string by itself: a splice names the text
+  it wants, `"${value.encode()}"` or `"${error.message()}"`.
 - **A codec is checked by a round trip.** A codec names each wire key
   twice, once in each direction, and nothing checks that the two agree.
   An `expect` that encodes a value and decodes it again catches a key

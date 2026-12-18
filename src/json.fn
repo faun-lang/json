@@ -61,35 +61,35 @@ Json : [
   expect Json.decode_str("[1, 2]", .array(Json.nat)) == Ok([1, 2])
   expect Json.decode_str("[1, -2]", .array(Json.nat)) ==
     Err(AtIndex(1, Expected("natural number")))
-  expect Json.decode_str("[1,", Json.nat).map_err(.to_str()) ==
+  expect Json.decode_str("[1,", Json.nat).map_err(.message()) ==
     Err("unexpected end of JSON input at line 1, column 4")
 
   # Renders the tree as compact JSON text, every member and element in order.
   #
-  # A `Float` is written as `F64.to_str` writes it, which parses back as the
+  # A `Float` is written as Faun writes the `F64`, which parses back as the
   # same number. One that is not finite has no JSON spelling and is written
   # `null`. See also `pretty`.
-  to_str : Json -> Str
-  to_str(Null) -> "null"
-  to_str(Bool(False)) -> "false"
-  to_str(Bool(True)) -> "true"
-  to_str(Int(n)) -> n.to_str()
-  to_str(Float(x)) -> if x.is_finite() then x.to_str() else "null"
-  to_str(String(text)) -> render_string(text)
-  to_str(Array(values)) -> (
-    elements = values.map(.to_str()).join(",")
+  encode : Json -> Str
+  encode(Null) -> "null"
+  encode(Bool(False)) -> "false"
+  encode(Bool(True)) -> "true"
+  encode(Int(n)) -> "${n}"
+  encode(Float(x)) -> if x.is_finite() then "${x}" else "null"
+  encode(String(text)) -> render_string(text)
+  encode(Array(values)) -> (
+    elements = values.map(.encode()).join(",")
     "[${elements}]"
   )
-  to_str(Object(members)) -> (
+  encode(Object(members)) -> (
     rendered = members.map(render_member).join(",")
     "{${rendered}}"
   )
-  expect Object([("n", Int(2)), ("ok", Bool(True))]).to_str() == "{\"n\":2,\"ok\":true}"
+  expect Object([("n", Int(2)), ("ok", Bool(True))]).encode() == "{\"n\":2,\"ok\":true}"
 
   # Renders the tree as indented JSON text, for people to read.
   #
   # Each element and member is on a line of its own, indented two spaces a
-  # level. An empty array or object stays `[]` or `{}`. See also `to_str`.
+  # level. An empty array or object stays `[]` or `{}`. See also `encode`.
   pretty : Json -> Str
   pretty(value) -> indented(value, "")
 
@@ -264,14 +264,14 @@ Json : [
 
   # Returns a JSON number.
   #
-  # `to_str` writes one that is not finite as `null`.
+  # `encode` writes one that is not finite as `null`.
   of_f64 : F64 -> Json
   of_f64(x) -> Float(x)
 
   # Encodes a list as an array, each element by an encoder.
   of_list : (List(a), a -> Json) -> Json
   of_list(values, encode) -> Array(values.map(encode))
-  expect Json.of_list([1, 2], Json.of_nat).to_str() == "[1,2]"
+  expect Json.of_list([1, 2], Json.of_nat).encode() == "[1,2]"
 
   # Encodes a map as an object, each value by an encoder, in the map's order.
   of_map : (Map(Str, a), a -> Json) -> Json
@@ -290,8 +290,8 @@ Json : [
 ParseError : {problem: Problem, line: Nat, column: Nat}.(
   # Describes the problem and where it is, as
   # `unexpected JSON token at line 1, column 10`.
-  to_str : ParseError -> Str
-  to_str(ParseError({problem, line, column})) -> "${problem} at line ${line}, column ${column}"
+  message : ParseError -> Str
+  message(ParseError({problem, line, column})) -> "${problem.message()} at line ${line}, column ${column}"
 
   # Returns what stopped parsing.
   problem : ParseError -> Problem
@@ -322,16 +322,16 @@ Problem : [
   TrailingInput
 ].(
   # Describes the problem in words.
-  to_str : Problem -> Str
-  to_str(UnexpectedEnd) -> "unexpected end of JSON input"
-  to_str(UnexpectedToken) -> "unexpected JSON token"
-  to_str(InvalidString) -> "invalid JSON string"
-  to_str(InvalidEscape) -> "invalid JSON string escape"
-  to_str(InvalidUnicode) -> "invalid JSON Unicode escape"
-  to_str(InvalidNumber) -> "invalid JSON number"
-  to_str(ExpectedColon) -> "expected `:` after object key"
-  to_str(ExpectedCommaOrEnd) -> "expected a comma or closing delimiter"
-  to_str(TrailingInput) -> "unexpected input after JSON value"
+  message : Problem -> Str
+  message(UnexpectedEnd) -> "unexpected end of JSON input"
+  message(UnexpectedToken) -> "unexpected JSON token"
+  message(InvalidString) -> "invalid JSON string"
+  message(InvalidEscape) -> "invalid JSON string escape"
+  message(InvalidUnicode) -> "invalid JSON Unicode escape"
+  message(InvalidNumber) -> "invalid JSON number"
+  message(ExpectedColon) -> "expected `:` after object key"
+  message(ExpectedCommaOrEnd) -> "expected a comma or closing delimiter"
+  message(TrailingInput) -> "unexpected input after JSON value"
 
   # Returns whether two problems are the same.
   equals : (Problem, Problem) -> Bool
@@ -352,17 +352,17 @@ DecodeError : [
   InvalidJson(ParseError)
 ].(
   # Describes the error, its path first, as `at field `x`: expected integer`.
-  to_str : DecodeError -> Str
-  to_str(Expected(kind)) -> "expected ${kind}"
-  to_str(MissingField(name)) -> "missing JSON field `${name}`"
-  to_str(MissingIndex(index)) -> "missing JSON array index ${index}"
-  to_str(DuplicateField(name)) -> "JSON field `${name}` appears more than once"
-  to_str(UnknownField(name)) -> "unknown JSON field `${name}`"
-  to_str(OverlappingFields) -> "two decoders claimed the same JSON field"
-  to_str(AtField(name, inner)) -> "at field `${name}`: ${inner}"
-  to_str(AtIndex(index, inner)) -> "at array index ${index}: ${inner}"
-  to_str(InvalidValue(message)) -> message
-  to_str(InvalidJson(error)) -> error.to_str()
+  message : DecodeError -> Str
+  message(Expected(kind)) -> "expected ${kind}"
+  message(MissingField(name)) -> "missing JSON field `${name}`"
+  message(MissingIndex(index)) -> "missing JSON array index ${index}"
+  message(DuplicateField(name)) -> "JSON field `${name}` appears more than once"
+  message(UnknownField(name)) -> "unknown JSON field `${name}`"
+  message(OverlappingFields) -> "two decoders claimed the same JSON field"
+  message(AtField(name, inner)) -> "at field `${name}`: ${inner.message()}"
+  message(AtIndex(index, inner)) -> "at array index ${index}: ${inner.message()}"
+  message(InvalidValue(message)) -> message
+  message(InvalidJson(error)) -> error.message()
 
   # Returns whether two decode errors are the same.
   equals : (DecodeError, DecodeError) -> Bool
@@ -864,7 +864,7 @@ hex_upper : U8 -> U8
 hex_upper(v) -> if v < 10 then '0' + v else 'A' + v - 10
 
 render_member : ((Str, Json)) -> Str
-render_member((name, value)) -> "${render_string(name)}:${value.to_str()}"
+render_member((name, value)) -> "${render_string(name)}:${value.encode()}"
 
 # `value` as `pretty` writes it, at a level indented by `indent`.
 indented : (Json, Str) -> Str
@@ -880,7 +880,7 @@ indented(Object(members), indent) -> (
   lines = members.map(|(name, value)| "${inner}${render_string(name)}: ${indented(value, inner)}").join(",\n")
   "{\n${lines}\n${indent}}"
 )
-indented(value, _) -> value.to_str()
+indented(value, _) -> value.encode()
 
 # Expectations -------------------------------------------------------------
 
@@ -906,7 +906,7 @@ expect stops("", UnexpectedEnd, 1, 1) & stops("[", UnexpectedEnd, 1, 2) & stops(
 # A position counts lines and characters, so an error far into a document
 # is found where it is.
 expect stops("{\n  \"name\": \"é\",\n  \"age\": 3x\n}", ExpectedCommaOrEnd, 3, 11)
-expect Json.from_str("[1,]").to_str() == "Err(unexpected JSON token at line 1, column 4)"
+expect Json.from_str("[1,]").map_err(.message()) == Err("unexpected JSON token at line 1, column 4")
 
 # Escapes, a surrogate pair among them, decode to UTF-8; a lone surrogate
 # and a control character do not.
@@ -916,9 +916,9 @@ expect stops("\"a\nb\"", InvalidString, 1, 3)
 
 # Rendering writes what parsing reads, and a float that is not finite as
 # `null`, which JSON has in place of it.
-expect Json.object([("a", Array([Int(1), Float(0.5), Null])), ("b", String("q\"\n"))]).to_str() ==
+expect Json.object([("a", Array([Int(1), Float(0.5), Null])), ("b", String("q\"\n"))]).encode() ==
   "{\"a\":[1,0.5,null],\"b\":\"q\\\"\\n\"}"
-expect Float(F64.infinity).to_str() == "null" & Float(1.0e21).to_str() == "1.0e21"
+expect Float(F64.infinity).encode() == "null" & Float(1.0e21).encode() == "1.0e21"
 expect Json.object([("a", Array([Int(1), Int(2)])), ("b", Object([])), ("c", Array([]))]).pretty() ==
   "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {},\n  \"c\": []\n}"
 
