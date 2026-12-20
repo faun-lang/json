@@ -7,12 +7,14 @@ description: Build the faun command from a pinned faun-lang commit, cached.
 inputs:
   rev:
     description: The faun-lang commit to build.
-    default: 529eba283b95dd59eb87b0e1b1d588933029debb
+    default: 2b55f3d44db81487a8efedaa8cd84663763d15a1
 
 runs:
   using: composite
   steps:
-    - uses: dtolnay/rust-toolchain@1.95
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: "1.99"
     - id: cache
       uses: actions/cache@v4
       with:

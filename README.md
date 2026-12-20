@@ -20,10 +20,10 @@ Point : {x: Int, y: Int}.(
   from_json : Json -> Decode(Point)
   from_json(value) -> (
     fields = Fields.of(value)
-    fields.finish(Decode.sequence({
+    fields.finish(Decode.sequence.{
       x: fields.int("x").required(),
       y: fields.int("y").required(),
-    })).map(Point)
+    }).map(Point)
   )
 
   equals : (Point, Point) -> Bool

@@ -375,7 +375,7 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   # Combines two decodes into one, or fails with the first one's error.
   #
   # A record builder pairs a record's fields this way:
-  # `Decode.sequence({name: ..., age: ...})`.
+  # `Decode.sequence.{name: ..., age: ...}`.
   sequence : (Decode(a), Decode(b), (a, b) -> c) -> Decode(c)
   sequence(Failed(error), _, _) -> Failed(error)
   sequence(_, Failed(error), _) -> Failed(error)
@@ -941,14 +941,14 @@ pair : (Str, Bool) -> Result({a: Nat, b: Nat}, DecodeError)
 pair(text, strict) -> (
   value = Json.from_str(text).err_as(InvalidValue("not JSON"))?
   fields = Fields.of(value)
-  decoded = Decode.sequence({a: fields.nat("a").required(), b: fields.nat("b").required()})
+  decoded = Decode.sequence.{a: fields.nat("a").required(), b: fields.nat("b").required()}
   (if strict then fields.finish(decoded) else fields.finish_loose(decoded)).result()
 )
 
 doubled : Json -> Decode({a: Nat, again: Nat})
 doubled(value) -> (
   fields = Fields.of(value)
-  fields.finish(Decode.sequence({a: fields.nat("a").required(), again: fields.nat("a").required()}))
+  fields.finish(Decode.sequence.{a: fields.nat("a").required(), again: fields.nat("a").required()})
 )
 
 expect pair("{\"b\":2,\"a\":1}", True) == Ok({a: 1, b: 2})
