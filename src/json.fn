@@ -42,11 +42,11 @@ Json : [
   from_str : Str -> Result(Json, ParseError)
   from_str(text) -> (
     bytes = text.to_utf8()
-    parsed = parse_value(bytes).and_then(|(value, rest)| parsed_all(value, rest))
-    parsed.map_err(|(problem, rest)| located(bytes, problem, rest))
+    parsed = parse_value(bytes).try_map(|(value, rest)| parsed_all(value, rest))
+    parsed.map_error(|(problem, rest)| located(bytes, problem, rest))
   )
   expect Json.from_str(" [1, \"a\", null] ") == Ok(Array([Int(1), String("a"), Null]))
-  expect Json.from_str("[1,]").is_err()
+  expect Json.from_str("[1,]").is_error()
 
   # Parses JSON text and decodes it by a decoder, or returns the
   # `DecodeError` of either step.
@@ -55,14 +55,14 @@ Json : [
   # also `from_str`, which only parses.
   decode_str : (Str, Json -> Decode(a)) -> Result(a, DecodeError)
   decode_str(text, decode) -> (
-    value = from_str(text).map_err(InvalidJson)?
+    value = from_str(text).map_error(InvalidJson)?
     decode(value).result()
   )
   expect Json.decode_str("[1, 2]", .array(Json.nat)) == Ok([1, 2])
   expect Json.decode_str("[1, -2]", .array(Json.nat)) ==
-    Err(AtIndex(1, Expected("natural number")))
-  expect Json.decode_str("[1,", Json.nat).map_err(.message()) ==
-    Err("unexpected end of JSON input at line 1, column 4")
+    Error(AtIndex(1, Expected("natural number")))
+  expect Json.decode_str("[1,", Json.nat).map_error(.message()) ==
+    Error("unexpected end of JSON input at line 1, column 4")
 
   # Renders the tree as compact JSON text, every member and element in order.
   #
@@ -95,36 +95,36 @@ Json : [
 
   # Reading a tree without decoding it --------------------------------------
 
-  # Returns an object's member with the given name, or `Err(MissingField)`
+  # Returns an object's member with the given name, or `Error(MissingField)`
   # when there is none.
   #
   # A value that is not an object fails with `Expected("object")`. Of a name
   # written twice, the first is returned. Its error is a `DecodeError`, as a
   # leaf decoder's is, so a path of `get`, `at` and a decoder chains with
-  # `and_then` or `?`. See also `at`.
+  # `try_map` or `?`. See also `at`.
   get : (Json, Str) -> Result(Json, DecodeError)
   get(Object(members), name) -> members
     .find(|(key, _)| key == name)
-    .map_ok(|(_, member)| member)
-    .err_as(MissingField(name))
-  get(_, _) -> Err(Expected("object"))
+    .map(|(_, member)| member)
+    .set_error(MissingField(name))
+  get(_, _) -> Error(Expected("object"))
   expect Object([("a", Int(1))]).get("a") == Ok(Int(1))
-  expect Object([("a", Int(1))]).get("b") == Err(MissingField("b"))
-  expect Int(1).get("a") == Err(Expected("object"))
-  expect Object([("a", Object([("b", Int(2))]))]).get("a").and_then(.get("b")).and_then(.int().result()) ==
+  expect Object([("a", Int(1))]).get("b") == Error(MissingField("b"))
+  expect Int(1).get("a") == Error(Expected("object"))
+  expect Object([("a", Object([("b", Int(2))]))]).get("a").try_map(.get("b")).try_map(.int().result()) ==
     Ok(2)
 
   # Returns an array's element at an index, counting from zero, or
-  # `Err(MissingIndex)` when the index is past the end.
+  # `Error(MissingIndex)` when the index is past the end.
   #
   # A value that is not an array fails with `Expected("array")`. See also
   # `get`.
   at : (Json, Nat) -> Result(Json, DecodeError)
-  at(Array(values), index) -> values.get(index).err_as(MissingIndex(index))
-  at(_, _) -> Err(Expected("array"))
+  at(Array(values), index) -> values.get(index).set_error(MissingIndex(index))
+  at(_, _) -> Error(Expected("array"))
   expect Array([Int(5), Int(6)]).at(1) == Ok(Int(6))
-  expect Array([Int(5)]).at(1) == Err(MissingIndex(1))
-  expect Null.at(0) == Err(Expected("array"))
+  expect Array([Int(5)]).at(1) == Error(MissingIndex(1))
+  expect Null.at(0) == Error(Expected("array"))
 
   # Decoding a tree ----------------------------------------------------------
 
@@ -133,7 +133,7 @@ Json : [
   string(String(text)) -> Decoded(text, [])
   string(_) -> Decode.Failed(Expected("string"))
   expect String("hi").string().result() == Ok("hi")
-  expect Int(1).string().result() == Err(Expected("string"))
+  expect Int(1).string().result() == Error(Expected("string"))
 
   # Decodes `true` or `false`, or fails with `Expected("boolean")`.
   boolean : Json -> Decode(Bool)
@@ -153,7 +153,7 @@ Json : [
   nat(Int(value)) if Nat.from_int(value) is Ok(n) then Decoded(n, [])
   nat(_) -> Decode.Failed(Expected("natural number"))
   expect Int(3).nat().result() == Ok(3)
-  expect Int(-3).nat().result() == Err(Expected("natural number"))
+  expect Int(-3).nat().result() == Error(Expected("natural number"))
 
   # Decodes an integer that fits in a `U8`, or fails with `Expected("u8")`.
   #
@@ -162,7 +162,7 @@ Json : [
   u8(Int(value)) if Nat.from_int(value) is Ok(n) then fitted(U8.from_nat(n), "u8")
   u8(_) -> Decode.Failed(Expected("u8"))
   expect Int(255).u8().result() == Ok(255)
-  expect Int(256).u8().result() == Err(Expected("u8"))
+  expect Int(256).u8().result() == Error(Expected("u8"))
 
   # Decodes an integer that fits in a `U16`, or fails with `Expected("u16")`.
   u16 : Json -> Decode(U16)
@@ -185,7 +185,7 @@ Json : [
   f64 : Json -> Decode(F64)
   f64(Float(x)) -> Decoded(x, [])
   f64(Int(n)) -> (
-    magnitude = F64.of_decimal(n.abs(), 0)
+    magnitude = F64.round_of_decimal(n.abs(), 0)
     Decoded(if n.is_negative() then magnitude.neg() else magnitude, [])
   )
   f64(_) -> Decode.Failed(Expected("number"))
@@ -210,7 +210,7 @@ Json : [
   array(Array(values), decode) -> decode_values(values, decode, 0, [])
   array(_, _) -> Decode.Failed(Expected("array"))
   expect Array([Int(1), Int(2)]).array(Json.nat).result() == Ok([1, 2])
-  expect Array([Int(1), Null]).array(Json.nat).result() == Err(AtIndex(1, Expected("natural number")))
+  expect Array([Int(1), Null]).array(Json.nat).result() == Error(AtIndex(1, Expected("natural number")))
 
   # Decodes an object used as a map, each member's value by a decoder, or fails
   # with `Expected("object")`.
@@ -221,11 +221,11 @@ Json : [
   object_of(Object(members), decode) -> decode_members(members, decode, Map.empty)
   object_of(_, _) -> Decode.Failed(Expected("object"))
 
-  # Decodes a value by a decoder, or returns `Err(Missing)` for `null`.
+  # Decodes a value by a decoder, or returns `Error(Missing)` for `null`.
   nullable : (Json, Json -> Decode(a)) -> Decode(Result(a, [Missing]))
-  nullable(Null, _) -> Decoded(Err(Missing), [])
+  nullable(Null, _) -> Decoded(Error(Missing), [])
   nullable(value, decode) -> decode(value).map(Ok)
-  expect Null.nullable(Json.nat).result() == Ok(Err(Missing))
+  expect Null.nullable(Json.nat).result() == Ok(Error(Missing))
   expect Int(4).nullable(Json.nat).result() == Ok(Ok(4))
 
   # Building a tree ----------------------------------------------------------
@@ -389,17 +389,17 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
 
   # Returns the decoded value, or the `DecodeError` of a failure.
   result : Decode(a) -> Result(a, DecodeError)
-  result(Failed(error)) -> Err(error)
+  result(Failed(error)) -> Error(error)
   result(Decoded(value, _)) -> Ok(value)
 
   # Turns a result into a decode, so a path read with `get` and `at` can stand
   # where a decoder is wanted, as inside `array`.
   of_result : Result(a, DecodeError) -> Decode(a)
   of_result(Ok(value)) -> Decoded(value, [])
-  of_result(Err(error)) -> Failed(error)
+  of_result(Error(error)) -> Failed(error)
   expect Decode.of_result(Ok(1)).result() == Ok(1)
   expect Array([Object([("n", Int(4))])])
-    .array(|item| Decode.of_result(item.get("n").and_then(.nat().result())))
+    .array(|item| Decode.of_result(item.get("n").try_map(.nat().result())))
     .result() == Ok([4])
 
   # Chooses the next decode by what an earlier one found, as a tagged union
@@ -408,9 +408,9 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   # The context, usually the fields, is passed to the function with the value.
   # The members both decodes read are kept together, as `sequence` keeps them,
   # so `Fields.finish` still sees every one.
-  and_then : (Decode(a), c, (a, c) -> Decode(b)) -> Decode(b)
-  and_then(Failed(error), _, _) -> Failed(error)
-  and_then(Decoded(value, used), context, choose) -> claimed(choose(value, context), used)
+  try_map : (Decode(a), c, (a, c) -> Decode(b)) -> Decode(b)
+  try_map(Failed(error), _, _) -> Failed(error)
+  try_map(Decoded(value, used), context, choose) -> claimed(choose(value, context), used)
 )
 
 # One member looked for: absent, found and decoded, or found and rejected.
@@ -428,9 +428,9 @@ Field(a) : [Absent(Str), Value(Nat, a), Failed(DecodeError)].(
   default(Value(place, value), _) -> Decoded(value, [place])
   default(Failed(error), _) -> Decode.Failed(error)
 
-  # Returns the member's decode as `Ok`, or `Err(Missing)` when it is absent.
+  # Returns the member's decode as `Ok`, or `Error(Missing)` when it is absent.
   opt : Field(a) -> Decode(Result(a, [Missing]))
-  opt(Absent(_)) -> Decoded(Err(Missing), [])
+  opt(Absent(_)) -> Decoded(Error(Missing), [])
   opt(Value(place, value)) -> Decoded(Ok(value), [place])
   opt(Failed(error)) -> Decode.Failed(error)
 )
@@ -446,7 +446,7 @@ Fields : Result(List((Str, Json)), DecodeError).(
   # passed.
   of : Json -> Fields
   of(Object(members)) -> Fields(Ok(members))
-  of(_) -> Fields(Err(Expected("object")))
+  of(_) -> Fields(Error(Expected("object")))
 
   # Returns the decode, or fails when the object has a member nothing read.
   #
@@ -455,7 +455,7 @@ Fields : Result(List((Str, Json)), DecodeError).(
   # fail with `OverlappingFields`. See also `finish_loose`.
   finish : (Fields, Decode(a)) -> Decode(a)
   finish(Fields(Ok(members)), decoded) -> finish_object(members, decoded)
-  finish(Fields(Err(error)), _) -> Decode.Failed(error)
+  finish(Fields(Error(error)), _) -> Decode.Failed(error)
 
   # Returns the decode, letting members nothing read pass, for input that may
   # grow.
@@ -463,14 +463,14 @@ Fields : Result(List((Str, Json)), DecodeError).(
   # Of a name written twice, the first is read. See also `finish`.
   finish_loose : (Fields, Decode(a)) -> Decode(a)
   finish_loose(Fields(Ok(_)), decoded) -> decoded.map(|value| value)
-  finish_loose(Fields(Err(error)), _) -> Decode.Failed(error)
+  finish_loose(Fields(Error(error)), _) -> Decode.Failed(error)
 
   # Looks up a member by name and decodes its value by a decoder.
   #
   # A failure inside the member is reported with `AtField` and its name.
   field : (Fields, Str, Json -> Decode(a)) -> Field(a)
   field(Fields(Ok(members)), name, decode) -> scan_field(members, name, decode, 0)
-  field(Fields(Err(error)), _, _) -> Field.Failed(error)
+  field(Fields(Error(error)), _, _) -> Field.Failed(error)
 
   # Looks up a member by name and decodes it by its type's own `from_json`.
   #
@@ -530,7 +530,7 @@ Stop = (Problem, List(U8))
 # each returning what it read and the input after it, so `?` is all the
 # plumbing there is.
 parse_value : List(U8) -> Result((Json, List(U8)), Stop)
-parse_value([]) -> Err((UnexpectedEnd, []))
+parse_value([]) -> Error((UnexpectedEnd, []))
 parse_value([x, *rest]) if is_space(x) then parse_value(rest)
 parse_value(['n', 'u', 'l', 'l', *rest]) -> Ok(parsed_json(Null, rest))
 parse_value(['t', 'r', 'u', 'e', *rest]) -> Ok(parsed_json(Bool(True), rest))
@@ -541,18 +541,18 @@ parse_value(['"', *rest]) -> (
 )
 parse_value(['[', *rest]) -> parse_array(rest, [])
 parse_value(['{', *rest]) -> parse_object(rest, [])
-parse_value(bytes is [first, *_]) if first == '-' | first.is_digit() then parse_number(bytes)
-parse_value(bytes) -> Err((UnexpectedToken, bytes))
+parse_value(bytes is [first, *_]) if first == '-' | first.is_ascii_digit() then parse_number(bytes)
+parse_value(bytes) -> Error((UnexpectedToken, bytes))
 
 # Whether anything but whitespace followed the one value.
 parsed_all : (Json, List(U8)) -> Result(Json, Stop)
-parsed_all(value, rest) -> if is_blank(rest) then Ok(value) else Err((TrailingInput, rest))
+parsed_all(value, rest) -> if is_blank(rest) then Ok(value) else Error((TrailingInput, rest))
 
 parsed_json : (Json, List(U8)) -> (Json, List(U8))
 parsed_json(value, rest) -> (value, skip_space(rest))
 
 parse_array : (List(U8), List(Json)) -> Result((Json, List(U8)), Stop)
-parse_array([], _) -> Err((UnexpectedEnd, []))
+parse_array([], _) -> Error((UnexpectedEnd, []))
 parse_array([x, *rest], acc) if is_space(x) then parse_array(rest, acc)
 parse_array([']', *rest], acc) -> Ok(parsed_json(Array(acc.reverse()), rest))
 parse_array(bytes, acc) -> (
@@ -564,22 +564,22 @@ parse_array(bytes, acc) -> (
 parse_array_after : (List(U8), List(Json), Json) -> Result((Json, List(U8)), Stop)
 parse_array_after([']', *rest], acc, value) -> Ok(parsed_json(Array(acc.prepend(value).reverse()), rest))
 parse_array_after([',', *rest], acc, value) -> parse_array_comma(skip_space(rest), acc, value)
-parse_array_after(bytes, _, _) -> Err((ExpectedCommaOrEnd, bytes))
+parse_array_after(bytes, _, _) -> Error((ExpectedCommaOrEnd, bytes))
 
 # A comma promises another element: `[1,]` is not JSON.
 parse_array_comma : (List(U8), List(Json), Json) -> Result((Json, List(U8)), Stop)
-parse_array_comma(bytes is [']', *], _, _) -> Err((UnexpectedToken, bytes))
+parse_array_comma(bytes is [']', *], _, _) -> Error((UnexpectedToken, bytes))
 parse_array_comma(next, acc, value) -> parse_array(next, acc.prepend(value))
 
 parse_object : (List(U8), List((Str, Json))) -> Result((Json, List(U8)), Stop)
-parse_object([], _) -> Err((UnexpectedEnd, []))
+parse_object([], _) -> Error((UnexpectedEnd, []))
 parse_object([x, *rest], acc) if is_space(x) then parse_object(rest, acc)
 parse_object(['}', *rest], acc) -> Ok(parsed_json(Object(acc.reverse()), rest))
 parse_object(['"', *key_bytes], acc) -> (
   (key, after_key) = parse_text(key_bytes)?
   parse_object_colon(skip_space(after_key), acc, key)
 )
-parse_object(bytes, _) -> Err((UnexpectedToken, bytes))
+parse_object(bytes, _) -> Error((UnexpectedToken, bytes))
 
 # After a key, a colon, then its value.
 parse_object_colon : (List(U8), List((Str, Json)), Str) -> Result((Json, List(U8)), Stop)
@@ -587,18 +587,18 @@ parse_object_colon([':', *value_bytes], acc, key) -> (
   (value, after) = parse_value(value_bytes)?
   parse_object_after(after, acc, key, value)
 )
-parse_object_colon(bytes, _, _) -> Err((ExpectedColon, bytes))
+parse_object_colon(bytes, _, _) -> Error((ExpectedColon, bytes))
 
 # After a member, a `}` closes the object and a comma promises another.
 parse_object_after : (List(U8), List((Str, Json)), Str, Json) -> Result((Json, List(U8)), Stop)
 parse_object_after(['}', *rest], acc, key, value) ->
   Ok(parsed_json(Object(acc.prepend((key, value)).reverse()), rest))
 parse_object_after([',', *rest], acc, key, value) -> parse_object_comma(skip_space(rest), acc, key, value)
-parse_object_after(bytes, _, _, _) -> Err((ExpectedCommaOrEnd, bytes))
+parse_object_after(bytes, _, _, _) -> Error((ExpectedCommaOrEnd, bytes))
 
 # A comma promises another member: `{"a":1,}` is not JSON.
 parse_object_comma : (List(U8), List((Str, Json)), Str, Json) -> Result((Json, List(U8)), Stop)
-parse_object_comma(bytes is ['}', *], _, _, _) -> Err((UnexpectedToken, bytes))
+parse_object_comma(bytes is ['}', *], _, _, _) -> Error((UnexpectedToken, bytes))
 parse_object_comma(next, acc, key, value) -> parse_object(next, acc.prepend((key, value)))
 
 # JSON's whitespace: space, line feed, carriage return and tab.
@@ -618,7 +618,7 @@ is_blank(bytes) -> skip_space(bytes).is_empty()
 parse_text : List(U8) -> Result((Str, List(U8)), Stop)
 parse_text(bytes) -> (
   rest = bytes.drop_while(plain)
-  stretch = bytes.take(bytes.len() - rest.len())
+  stretch = bytes.keep(bytes.size() - rest.size())
   rest is (
     ['"', *after] then string_done(Str.from_utf8(stretch), after)
     _ then parse_string(rest, stretch.reverse())
@@ -632,7 +632,7 @@ plain(b) -> b != '"' & b != '\\' & b >= 32
 # A string's bytes after its opening quote, `acc` holding those read so far
 # backwards.
 parse_string : (List(U8), List(U8)) -> Result((Str, List(U8)), Stop)
-parse_string([], _) -> Err((InvalidString, []))
+parse_string([], _) -> Error((InvalidString, []))
 parse_string(['"', *rest], acc) -> string_done(Str.from_utf8(acc.reverse()), rest)
 parse_string(['\\', '"', *rest], acc) -> parse_string(rest, acc.prepend('"'))
 parse_string(['\\', '\\', *rest], acc) -> parse_string(rest, acc.prepend('\\'))
@@ -643,16 +643,16 @@ parse_string(['\\', 'n', *rest], acc) -> parse_string(rest, acc.prepend('\n'))
 parse_string(['\\', 'r', *rest], acc) -> parse_string(rest, acc.prepend('\r'))
 parse_string(['\\', 't', *rest], acc) -> parse_string(rest, acc.prepend('\t'))
 parse_string(bytes is ['\\', 'u', a, b, c, d, *rest], acc) -> (
-  code = hex4(a, b, c, d).err_as((InvalidUnicode, bytes))?
+  code = hex4(a, b, c, d).set_error((InvalidUnicode, bytes))?
   unicode_escape(code, rest, acc, bytes)
 )
-parse_string(bytes is ['\\', *], _) -> Err((InvalidEscape, bytes))
-parse_string(bytes is [b, *_], _) if b < 32 then Err((InvalidString, bytes))
+parse_string(bytes is ['\\', *], _) -> Error((InvalidEscape, bytes))
+parse_string(bytes is [b, *_], _) if b < 32 then Error((InvalidString, bytes))
 parse_string([b, *rest], acc) -> parse_string(rest, acc.prepend(b))
 
 string_done : (Result(Str, [InvalidUtf8]), List(U8)) -> Result((Str, List(U8)), Stop)
 string_done(Ok(text), rest) -> Ok((text, rest))
-string_done(Err(_), rest) -> Err((InvalidUnicode, rest))
+string_done(Error(_), rest) -> Error((InvalidUnicode, rest))
 
 # One decoded `\uXXXX`, whose escape begins `escape`. A scalar outside the
 # surrogates is a character; a high surrogate takes the low one after it;
@@ -661,16 +661,16 @@ unicode_escape : (Nat, List(U8), List(U8), List(U8)) -> Result((Str, List(U8)), 
 unicode_escape(code, rest, acc, _) if code < 0xd800 | 0xdfff < code then
   parse_string(rest, prepend_codepoint(acc, code))
 unicode_escape(code, ['\\', 'u', e, f, g, h, *after], acc, escape) if code <= 0xdbff then (
-  low = hex4(e, f, g, h).err_as((InvalidUnicode, escape))?
+  low = hex4(e, f, g, h).set_error((InvalidUnicode, escape))?
   pair_low(code, low, after, acc, escape)
 )
-unicode_escape(_, _, _, escape) -> Err((InvalidUnicode, escape))
+unicode_escape(_, _, _, escape) -> Error((InvalidUnicode, escape))
 
 pair_low : (Nat, Nat, List(U8), List(U8), List(U8)) -> Result((Str, List(U8)), Stop)
 pair_low(high, low, after, acc, escape)
   if 0xdc00 <= low & low <= 0xdfff then
     parse_string(after, prepend_codepoint(acc, surrogate(high, low)))
-  else Err((InvalidUnicode, escape))
+  else Error((InvalidUnicode, escape))
 
 surrogate : (Nat, Nat) -> Nat
 surrogate(high, low) -> 0x10000 + (high - 0xd800) * 0x400 + (low - 0xdc00)
@@ -705,25 +705,25 @@ hex_digit : U8 -> Result(Nat, [NotHex])
 hex_digit(b is '0'..'9') -> Ok(b.to_nat() - '0')
 hex_digit(b is 'a'..'f') -> Ok(b.to_nat() - 'a' + 10)
 hex_digit(b is 'A'..'F') -> Ok(b.to_nat() - 'A' + 10)
-hex_digit(_) -> Err(NotHex)
+hex_digit(_) -> Error(NotHex)
 
 # A number, `bytes` beginning with its first character. Its text runs as
 # far as characters a number may hold, and must be one whole: `-`, then `0`
 # or digits not led by `0`, then an optional fraction and exponent.
 parse_number : List(U8) -> Result((Json, List(U8)), Stop)
 parse_number(bytes) -> (
-  text = bytes.take_while(in_number)
-  rest = bytes.drop(text.len())
-  if number_end(text) is Err((problem, unread)) return Err((problem, unread.concat(rest)))
+  text = bytes.keep_while(in_number)
+  rest = bytes.drop(text.size())
+  if number_end(text) is Error((problem, unread)) return Error((problem, unread.concat(rest)))
   written = Str.from_ascii(text).ok_or("")
   number = if text.any(|b| b == '.' | b == 'e' | b == 'E')
-    then Float(F64.from_str(written).err_as((InvalidNumber, bytes))?)
-    else Int(Int.from_str(written).err_as((InvalidNumber, bytes))?)
+    then Float(F64.from_str(written).set_error((InvalidNumber, bytes))?)
+    else Int(Int.from_str(written).set_error((InvalidNumber, bytes))?)
   Ok(parsed_json(number, rest))
 )
 
 in_number : U8 -> Bool
-in_number(b) -> b.is_digit() | b == '-' | b == '+' | b == '.' | b == 'e' | b == 'E'
+in_number(b) -> b.is_ascii_digit() | b == '-' | b == '+' | b == '.' | b == 'e' | b == 'E'
 
 # Nothing, where `text` is one number; otherwise where it stops being one.
 number_end : List(U8) -> Result({}, Stop)
@@ -732,12 +732,12 @@ number_end(text) -> magnitude_end(text)
 
 magnitude_end : List(U8) -> Result({}, Stop)
 magnitude_end(['0', *rest]) -> integer_end(rest)
-magnitude_end(text is [first, *_]) if first.is_digit() then integer_end(text.drop_while(.is_digit()))
-magnitude_end(text) -> Err((InvalidNumber, text))
+magnitude_end(text is [first, *_]) if first.is_ascii_digit() then integer_end(text.drop_while(.is_ascii_digit()))
+magnitude_end(text) -> Error((InvalidNumber, text))
 
 # After the integer part: a digit here follows a leading zero, as in `01`.
 integer_end : List(U8) -> Result({}, Stop)
-integer_end(text is [next, *_]) if next.is_digit() then Err((InvalidNumber, text))
+integer_end(text is [next, *_]) if next.is_ascii_digit() then Error((InvalidNumber, text))
 integer_end(['.', *rest]) -> fraction_end(digits_end(rest)?)
 integer_end(text) -> fraction_end(text)
 
@@ -748,20 +748,20 @@ fraction_end(text) -> whole(text)
 
 # What follows one digit or more.
 digits_end : List(U8) -> Result(List(U8), Stop)
-digits_end(text is [first, *_]) if first.is_digit() then Ok(text.drop_while(.is_digit()))
-digits_end(text) -> Err((InvalidNumber, text))
+digits_end(text is [first, *_]) if first.is_ascii_digit() then Ok(text.drop_while(.is_ascii_digit()))
+digits_end(text) -> Error((InvalidNumber, text))
 
 whole : List(U8) -> Result({}, Stop)
 whole([]) -> Ok({})
-whole(text) -> Err((InvalidNumber, text))
+whole(text) -> Error((InvalidNumber, text))
 
 # `problem` placed in `input` where `rest` begins: lines counted by line
 # feeds, columns by characters, a UTF-8 continuation byte counting none.
 located : (List(U8), Problem, List(U8)) -> ParseError
 located(input, problem, rest) -> (
-  read = input.take(input.len() - rest.len())
+  read = input.keep(input.size() - rest.size())
   line = read.count(|b| b == '\n') + 1
-  column = read.reverse().take_while(|b| b != '\n').count(|b| b < 0x80 | b >= 0xc0) + 1
+  column = read.reverse().keep_while(|b| b != '\n').count(|b| b < 0x80 | b >= 0xc0) + 1
   ParseError({problem: problem, line: line, column: column})
 )
 
@@ -770,10 +770,10 @@ located(input, problem, rest) -> (
 # A width's verdict, worded as the type that was asked for.
 fitted : (Result(a, [TooBig]), Str) -> Decode(a)
 fitted(Ok(value), _) -> Decoded(value, [])
-fitted(Err(TooBig), kind) -> Decode.Failed(Expected(kind))
+fitted(Error(TooBig), kind) -> Decode.Failed(Expected(kind))
 
 
-# The second stage of `and_then`, holding the first stage's claims.
+# The second stage of `try_map`, holding the first stage's claims.
 claimed : (Decode(b), List(Nat)) -> Decode(b)
 claimed(Decode.Failed(error), _) -> Decode.Failed(error)
 claimed(Decoded(value, used_b), used_a) -> Decoded(value, used_a.concat(used_b))
@@ -793,9 +793,9 @@ found_field(Decoded(found, _), _, place) -> Value(place, found)
 # unknown. One read twice is an overlap.
 finish_object : (List((Str, Json)), Decode(a)) -> Decode(a)
 finish_object(_, Decode.Failed(error)) -> Decode.Failed(error)
-finish_object(members, Decoded(value, used)) -> marked(used, List.repeat(False, members.len())) is (
-  Err(_) then Decode.Failed(OverlappingFields)
-  Ok(_) if used.len() == members.len() then Decoded(value, [])
+finish_object(members, Decoded(value, used)) -> marked(used, List.repeat(False, members.size())) is (
+  Error(_) then Decode.Failed(OverlappingFields)
+  Ok(_) if used.size() == members.size() then Decoded(value, [])
   Ok(marks) then Decode.Failed(unread(members.zip(marks), []))
 )
 
@@ -803,7 +803,7 @@ finish_object(members, Decoded(value, used)) -> marked(used, List.repeat(False, 
 marked : (List(Nat), List(Bool)) -> Result(List(Bool), [Overlap])
 marked([], marks) -> Ok(marks)
 marked([place, *rest], marks)
-  if marks.get(place).ok_or(False) then Err(Overlap)
+  if marks.get(place).ok_or(False) then Error(Overlap)
   else marked(rest, marks.set(place, True))
 
 # Why the first member not marked was not read, `read` holding the names of
@@ -889,7 +889,7 @@ parses(text, expected) -> Json.from_str(text) == Ok(expected)
 
 stops : (Str, Problem, Nat, Nat) -> Bool
 stops(text, problem, line, column) ->
-  Json.from_str(text) == Err(ParseError({problem: problem, line: line, column: column}))
+  Json.from_str(text) == Error(ParseError({problem: problem, line: line, column: column}))
 
 # Integers keep every digit; a fraction or an exponent makes a float.
 expect parses("-12345678901234567890", Int(-12345678901234567890))
@@ -906,7 +906,7 @@ expect stops("", UnexpectedEnd, 1, 1) & stops("[", UnexpectedEnd, 1, 2) & stops(
 # A position counts lines and characters, so an error far into a document
 # is found where it is.
 expect stops("{\n  \"name\": \"é\",\n  \"age\": 3x\n}", ExpectedCommaOrEnd, 3, 11)
-expect Json.from_str("[1,]").map_err(.message()) == Err("unexpected JSON token at line 1, column 4")
+expect Json.from_str("[1,]").map_error(.message()) == Error("unexpected JSON token at line 1, column 4")
 
 # Escapes, a surrogate pair among them, decode to UTF-8; a lone surrogate
 # and a control character do not.
@@ -931,15 +931,15 @@ first_user_name(document) -> (
   first.get("name")
 )
 
-expect Json.from_str("{\"users\":[{\"name\":\"Ada\"}]}").map_ok(first_user_name) == Ok(Ok(String("Ada")))
-expect Object([]).get("x") == Err(MissingField("x")) & Array([Null]).at(1) == Err(MissingIndex(1))
+expect Json.from_str("{\"users\":[{\"name\":\"Ada\"}]}").map(first_user_name) == Ok(Ok(String("Ada")))
+expect Object([]).get("x") == Error(MissingField("x")) & Array([Null]).at(1) == Error(MissingIndex(1))
 
 # A strict object rejects a member nothing read, a second of a name read as
 # written twice; a loose one reads the first. Reading one member twice is
 # an overlap.
 pair : (Str, Bool) -> Result({a: Nat, b: Nat}, DecodeError)
 pair(text, strict) -> (
-  value = Json.from_str(text).err_as(InvalidValue("not JSON"))?
+  value = Json.from_str(text).set_error(InvalidValue("not JSON"))?
   fields = Fields.of(value)
   decoded = Decode.sequence.{a: fields.nat("a").required(), b: fields.nat("b").required()}
   (if strict then fields.finish(decoded) else fields.finish_loose(decoded)).result()
@@ -952,8 +952,8 @@ doubled(value) -> (
 )
 
 expect pair("{\"b\":2,\"a\":1}", True) == Ok({a: 1, b: 2})
-expect pair("{\"a\":1,\"b\":2,\"a\":3}", True) == Err(DuplicateField("a"))
-expect pair("{\"a\":1,\"b\":2,\"c\":3}", True) == Err(UnknownField("c"))
+expect pair("{\"a\":1,\"b\":2,\"a\":3}", True) == Error(DuplicateField("a"))
+expect pair("{\"a\":1,\"b\":2,\"c\":3}", True) == Error(UnknownField("c"))
 expect pair("{\"a\":1,\"b\":2,\"a\":3,\"c\":4}", False) == Ok({a: 1, b: 2})
-expect pair("{\"a\":1}", True) == Err(MissingField("b"))
-expect doubled(Object([("a", Int(1))])).result() == Err(OverlappingFields)
+expect pair("{\"a\":1}", True) == Error(MissingField("b"))
+expect doubled(Object([("a", Int(1))])).result() == Error(OverlappingFields)

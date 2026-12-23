@@ -51,13 +51,13 @@ expect parse_point("{\"x\":1,\"y\":2}") == Ok(Point({x: 1, y: 2, label: ""}))
 
 # A missing member, a wrong kind, an unknown member and bad JSON are each
 # reported.
-expect parse_point("{\"x\":1}").map_err(.message()) == Err("missing JSON field `y`")
-expect parse_point("{\"x\":1,\"y\":\"2\"}").map_err(.message()) ==
-  Err("at field `y`: expected integer")
-expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").map_err(.message()) ==
-  Err("unknown JSON field `z`")
-expect parse_point("{\"x\":1,").map_err(.message()) ==
-  Err("unexpected end of JSON input at line 1, column 8")
+expect parse_point("{\"x\":1}").map_error(.message()) == Error("missing JSON field `y`")
+expect parse_point("{\"x\":1,\"y\":\"2\"}").map_error(.message()) ==
+  Error("at field `y`: expected integer")
+expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").map_error(.message()) ==
+  Error("unknown JSON field `z`")
+expect parse_point("{\"x\":1,").map_error(.message()) ==
+  Error("unexpected end of JSON input at line 1, column 8")
 
 # Reads a point from standard input and writes it back, or what was wrong.
 app : {stdin: List(U8), *} -> Str
@@ -65,7 +65,7 @@ app(input) -> (
   Str.from_utf8(input.stdin) is Ok(text) else return "error: standard input is not UTF-8"
   parse_point(text) is (
     Ok(point) then point.to_json().pretty()
-    Err(error) then "error: ${error.message()}"
+    Error(error) then "error: ${error.message()}"
   )
 )
 

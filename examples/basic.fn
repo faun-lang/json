@@ -46,14 +46,14 @@ User : {
 )
 
 # A tagged union rides an object whose `"type"` member says which variant it
-# is. `and_then` reads the tag, and its value chooses which members to read
+# is. `try_map` reads the tag, and its value chooses which members to read
 # next; the members both stages read are merged, so `finish` still rejects
 # one that neither read.
 Event : [Click(U16, U16), Scroll(Int), Quit].(
   from_json : Json -> Decode(Event)
   from_json(value) -> (
     fields = Fields.of(value)
-    fields.finish(fields.string("type").required().and_then(fields, body))
+    fields.finish(fields.string("type").required().try_map(fields, body))
   )
 
   body : (Str, Fields) -> Decode(Event)
@@ -100,8 +100,8 @@ Log : {owner: User, events: List(Event)}.(
 # caller sees which.
 read_log : Str -> Result(Log, [Unparsed(ParseError), Undecoded(DecodeError)])
 read_log(text) -> (
-  value = Json.from_str(text).map_err(Unparsed)?
-  Log.from_json(value).result().map_err(Undecoded)
+  value = Json.from_str(text).map_error(Unparsed)?
+  Log.from_json(value).result().map_error(Undecoded)
 )
 
 # What went wrong, in words.
@@ -131,27 +131,27 @@ expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1}}") ==
 
 # A member nothing reads, and a member written twice, are rejected, and a
 # failure inside says where it is.
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"extra\":1}").map_err(message) ==
-  Err("unknown JSON field `extra`")
-expect read_log("{\"owner\":{\"name\":\"A\",\"name\":\"B\",\"age\":1}}").map_err(message) ==
-  Err("at field `owner`: JSON field `name` appears more than once")
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"events\":[{\"type\":\"quit\"},{\"type\":\"click\",\"x\":70000,\"y\":9}]}").map_err(message) ==
-  Err("at field `events`: at array index 1: at field `x`: expected u16")
-expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1,}}").map_err(message) ==
-  Err("unexpected JSON token at line 1, column 30")
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"extra\":1}").map_error(message) ==
+  Error("unknown JSON field `extra`")
+expect read_log("{\"owner\":{\"name\":\"A\",\"name\":\"B\",\"age\":1}}").map_error(message) ==
+  Error("at field `owner`: JSON field `name` appears more than once")
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"events\":[{\"type\":\"quit\"},{\"type\":\"click\",\"x\":70000,\"y\":9}]}").map_error(message) ==
+  Error("at field `events`: at array index 1: at field `x`: expected u16")
+expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1,}}").map_error(message) ==
+  Error("unexpected JSON token at line 1, column 30")
 
 # A tag spelled as a string is read by the tag's own reader.
 Level : [Low, High].(
   from_str : Str -> Result(Level, DecodeError)
   from_str("low") -> Ok(Low)
   from_str("high") -> Ok(High)
-  from_str(other) -> Err(InvalidValue("unknown level `${other}`"))
+  from_str(other) -> Error(InvalidValue("unknown level `${other}`"))
 
   equals : (Level, Level) -> Bool
 )
 
 expect String("high").string_as(Level.from_str).result() == Ok(High)
-expect String("warm").string_as(Level.from_str).result() == Err(InvalidValue("unknown level `warm`"))
+expect String("warm").string_as(Level.from_str).result() == Error(InvalidValue("unknown level `warm`"))
 
 # An object used as a map, and a member that may be `null`.
 Prices : {currency: Str, prices: Map(Str, F64), discount: Result(F64, [Missing])}.(
@@ -161,21 +161,21 @@ Prices : {currency: Str, prices: Map(Str, F64), discount: Result(F64, [Missing])
     fields.finish(Decode.sequence.{
       currency: fields.string("currency").required(),
       prices: fields.field("prices", .object_of(Json.f64)).required(),
-      discount: fields.field("discount", .nullable(Json.f64)).default(Err(Missing)),
+      discount: fields.field("discount", .nullable(Json.f64)).default(Error(Missing)),
     }).map(Prices)
   )
 )
 
 prices : Str -> Result(Prices, _)
 prices(text) -> (
-  value = Json.from_str(text).map_err(Unparsed)?
-  Prices.from_json(value).result().map_err(Undecoded)
+  value = Json.from_str(text).map_error(Unparsed)?
+  Prices.from_json(value).result().map_error(Undecoded)
 )
 
 expect prices("{\"currency\":\"EUR\",\"prices\":{\"tea\":2.5,\"cake\":4},\"discount\":null}")
-  .map_ok(|p| p.prices.get("cake") == Ok(4.0) & p.prices.keys() == ["tea", "cake"] & p.discount.is_err())
+  .map(|p| p.prices.get("cake") == Ok(4.0) & p.prices.keys() == ["tea", "cake"] & p.discount.is_error())
   .ok_or(False)
-expect prices("{\"currency\":\"EUR\",\"prices\":{},\"discount\":0.1}").map_ok(|p| p.discount == Ok(0.1)).ok_or(False)
+expect prices("{\"currency\":\"EUR\",\"prices\":{},\"discount\":0.1}").map(|p| p.discount == Ok(0.1)).ok_or(False)
 
 # A log read from standard input, written back for people, or what was
 # wrong with it. The app returns text, which a runner prints as it is.
@@ -184,7 +184,7 @@ app(input) -> (
   Str.from_utf8(input.stdin) is Ok(text) else return "error: standard input is not UTF-8"
   read_log(text) is (
     Ok(log) then log.to_json().pretty()
-    Err(error) then "error: ${message(error)}"
+    Error(error) then "error: ${message(error)}"
   )
 )
 
