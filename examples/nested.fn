@@ -17,12 +17,12 @@ order_text = "{\"id\":7,\"customer\":{\"name\":\"Ada\",\"city\":\"Leeds\"},"
 order : Json
 order = Json.from_str(order_text).ok_or(Json.Null)
 
-# `get` and `at` chain through `and_then`, and a leaf decoder ends the path.
+# `get` and `at` chain through `try_map`, and a leaf decoder ends the path.
 # Each fails with a `DecodeError`, so the steps share one error type.
-expect order.get("customer").and_then(.get("name")).and_then(.string().result()) == Ok("Ada")
-expect order.get("items").and_then(.at(1)).and_then(.get("sku")) == Ok(Json.String("cake"))
-expect order.get("items").and_then(.at(5)) == Err(MissingIndex(5))
-expect order.get("customer").and_then(.get("phone")) == Err(MissingField("phone"))
+expect order.get("customer").try_map(.get("name")).try_map(.string().result()) == Ok("Ada")
+expect order.get("items").try_map(.at(1)).try_map(.get("sku")) == Ok(Json.String("cake"))
+expect order.get("items").try_map(.at(5)) == Error(MissingIndex(5))
+expect order.get("customer").try_map(.get("phone")) == Error(MissingField("phone"))
 
 # The same path with `?`, one step a line.
 city : Json -> Result(Str, DecodeError)
@@ -33,16 +33,16 @@ city(document) -> (
 )
 
 expect city(order) == Ok("Leeds")
-expect city(Json.Null) == Err(Expected("object"))
+expect city(Json.Null) == Error(Expected("object"))
 expect Json.decode_str("{\"customer\":{\"city\":3}}", |document| Decode.of_result(city(document))) ==
-  Err(Expected("string"))
+  Error(Expected("string"))
 
 # Inside a decoder, `Decode.of_result` lets a path stand where a decoder is
 # wanted: here, each item's quantity.
 total : Json -> Result(Nat, DecodeError)
 total(document) -> (
   items = document.get("items")?
-  quantity = |item| Decode.of_result(item.get("qty").and_then(.nat().result()))
+  quantity = |item| Decode.of_result(item.get("qty").try_map(.nat().result()))
   quantities = items.array(quantity).result()?
   Ok(quantities.sum())
 )
@@ -50,21 +50,21 @@ total(document) -> (
 expect total(order) == Ok(3)
 
 # A parse error says what stopped parsing and where.
-expect Json.from_str("{\"id\": 7,}").map_err(.message()) ==
-  Err("unexpected JSON token at line 1, column 10")
-expect Json.from_str("[1, 2").is_err()
-expect Json.from_str("[1,\n 2,]").map_err(|error| (error.line(), error.column())) == Err((2, 4))
+expect Json.from_str("{\"id\": 7,}").map_error(.message()) ==
+  Error("unexpected JSON token at line 1, column 10")
+expect Json.from_str("[1, 2").is_error()
+expect Json.from_str("[1,\n 2,]").map_error(|error| (error.line(), error.column())) == Error((2, 4))
 
 # The customer's name from the JSON on standard input, or what was wrong.
 app : {stdin: List(U8), *} -> Str
 app(input) -> (
   Str.from_utf8(input.stdin) is Ok(text) else return "error: standard input is not UTF-8"
   Json.from_str(text) is (
-    Ok(document) then document.get("customer").and_then(.get("name")) is (
+    Ok(document) then document.get("customer").try_map(.get("name")) is (
       Ok(name) then name.encode()
-      Err(error) then "error: ${error.message()}"
+      Error(error) then "error: ${error.message()}"
     )
-    Err(error) then "error: ${error.message()}"
+    Error(error) then "error: ${error.message()}"
   )
 )
 
