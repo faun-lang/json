@@ -650,7 +650,7 @@ parse_string(bytes is ['\\', *], _) -> Error((InvalidEscape, bytes))
 parse_string(bytes is [b, *_], _) if b < 32 then Error((InvalidString, bytes))
 parse_string([b, *rest], acc) -> parse_string(rest, acc.prepend(b))
 
-string_done : (Result(Str, [InvalidUtf8]), List(U8)) -> Result((Str, List(U8)), Stop)
+string_done : (Result(Str, [NotUtf8]), List(U8)) -> Result((Str, List(U8)), Stop)
 string_done(Ok(text), rest) -> Ok((text, rest))
 string_done(Error(_), rest) -> Error((InvalidUnicode, rest))
 
