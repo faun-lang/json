@@ -42,12 +42,14 @@ expect Json.decode_str("{\"customer\":{\"city\":3}}", |document| Decode.of_resul
 total : Json -> Result(Nat, DecodeError)
 total(document) -> (
   items = document.get("items")?
-  quantity = |item| Decode.of_result(item.get("qty").try_map(.nat().result()))
   quantities = items.array(quantity).result()?
   Ok(quantities.sum())
 )
 
 expect total(order) == Ok(3)
+
+quantity : Json -> Decode(Nat)
+quantity(item) -> Decode.of_result(item.get("qty").try_map(.nat().result()))
 
 # A parse error says what stopped parsing and where.
 expect Json.from_str("{\"id\": 7,}").map_error(.message()) ==
