@@ -53,9 +53,35 @@ expect Json.decode_str("[1,]", Json.nat).map_error(.message()) ==
 
 [`examples/round_trip.fn`](examples/round_trip.fn) has the record round
 trip and its errors, [`examples/nested.fn`](examples/nested.fn) reads nested
-values, and [`examples/basic.fn`](examples/basic.fn) shows a tagged union, a
-record holding other codecs, maps and `null`. The
+values and changes an object, and [`examples/basic.fn`](examples/basic.fn)
+shows a tagged union, a record holding other codecs, maps and `null`. The
 [documentation](https://faun-lang.github.io/json/) lists the API.
+
+## Speed
+
+Each figure is how long this library takes, as a multiple of the time
+[serde_json](https://docs.rs/serde_json) takes for the same work. Below 1 is
+faster.
+
+| Work                                    | Time  |
+| --------------------------------------- | ----: |
+| Parse a message                         | 0.41× |
+| Parse floats                            | 0.96× |
+| Parse text with escapes                 | 0.76× |
+| Parse a message, lean Rust tree         | 0.80× |
+| Parse floats, lean Rust tree            | 1.23× |
+| Parse text with escapes, lean Rust tree | 1.52× |
+| Parse and decode records                | 1.70× |
+| Encode records                          | 2.25× |
+| Encode floats                           | 3.59× |
+| Encode text with escapes                | 3.30× |
+| Encode a message, indented              | 1.29× |
+
+The parsing rows compare with `serde_json::Value`, which copies each string
+and hashes each name. The lean tree does neither, as this library does not.
+[The benchmark](https://github.com/faun-lang/benchmarks/tree/main/libraries/json)
+has both programs. These figures need the compiler of
+[faun#835](https://github.com/faun-lang/faun/pull/835).
 
 ## How to add to your project
 
@@ -98,7 +124,11 @@ changes what users see; the minor version and 1.0 are the owner's decision.
 - **Each member says what its absence means:** an error, a default, or an
   explicit missing value.
 - **Unknown and repeated members are errors by default.** A loose finish
-  accepts them and reads the first of a name written twice.
+  accepts them and reads the last of a name written twice, as `get` and
+  most other parsers do.
+- **An object is a list of its members.** It keeps their order and every
+  name written twice, and most objects are small. To look up many names in
+  a large one, decode it to a `Map` with `object_of`.
 - **A decode error says where it failed,** as a path of field names and
   array indices.
 - **The grammar is RFC 8259's exactly,** so `[1,]` and `01` are rejected.
@@ -108,5 +138,8 @@ changes what users see; the minor version and 1.0 are the owner's decision.
   larger than 2^53 survives a round trip, where JavaScript and many
   libraries round it. A number with a fraction or an exponent is the
   nearest `F64`.
+- **A document cannot stop the program.** Nested arrays and objects use the
+  stack, so more than 512 levels are an error. So is a float too big to be
+  finite, which could not be written back.
 - **A float that is not finite is written `null`,** since it has no JSON
   spelling.

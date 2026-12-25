@@ -29,7 +29,7 @@ User : {
       age: fields.nat("age").required(),
       balance: fields.int("balance").default(0),
       active: fields.boolean("active").default(False),
-      scores: fields.list("scores", Json.nat).default([]),
+      scores: fields.array("scores", Json.nat).default([]),
     }).map(User)
   )
 
@@ -83,7 +83,7 @@ Log : {owner: User, events: List(Event)}.(
     fields = Fields.of(value)
     fields.finish(Decode.sequence.{
       owner: fields.decode("owner").required(),
-      events: fields.list("events", Event.from_json).default([]),
+      events: fields.array("events", Event.from_json).default([]),
     }).map(Log)
   )
 
@@ -153,7 +153,7 @@ Level : [Low, High].(
 expect String("high").string_as(Level.from_str).result() == Ok(High)
 expect String("warm").string_as(Level.from_str).result() == Error(InvalidValue("unknown level `warm`"))
 
-# An object used as a map, and a member that may be `null`.
+# An object used as a map, and a member that may be `null` or left out.
 Prices : {currency: Str, prices: Map(Str, F64), discount: Result(F64, [Missing])}.(
   from_json : Json -> Decode(Prices)
   from_json(value) -> (
@@ -161,7 +161,7 @@ Prices : {currency: Str, prices: Map(Str, F64), discount: Result(F64, [Missing])
     fields.finish(Decode.sequence.{
       currency: fields.string("currency").required(),
       prices: fields.field("prices", .object_of(Json.f64)).required(),
-      discount: fields.field("discount", .nullable(Json.f64)).default(Error(Missing)),
+      discount: fields.nullable("discount", Json.f64),
     }).map(Prices)
   )
 )
@@ -175,6 +175,7 @@ prices(text) -> (
 expect prices("{\"currency\":\"EUR\",\"prices\":{\"tea\":2.5,\"cake\":4},\"discount\":null}")
   .map(|p| p.prices.get("cake") == Ok(4.0) & p.prices.keys() == ["tea", "cake"] & p.discount.is_error())
   .ok_or(False)
+expect prices("{\"currency\":\"EUR\",\"prices\":{}}").map(.discount.is_error()).ok_or(False)
 expect prices("{\"currency\":\"EUR\",\"prices\":{},\"discount\":0.1}").map(|p| p.discount == Ok(0.1)).ok_or(False)
 
 # A log read from standard input, written back for people, or what was

@@ -37,6 +37,17 @@ expect city(Json.Null) == Error(Expected("object"))
 expect Json.decode_str("{\"customer\":{\"city\":3}}", |document| Decode.of_result(city(document))) ==
   Error(Expected("string"))
 
+# `insert` and `remove` change an object. A nested one is read, changed and
+# put back.
+moved : Json -> Result(Json, DecodeError)
+moved(document) -> (
+  customer = document.get("customer")?
+  document.remove("items")?.insert("customer", customer.insert("city", Json.of_str("York"))?)
+)
+
+expect moved(order).map(.encode()) ==
+  Ok("{\"id\":7,\"customer\":{\"name\":\"Ada\",\"city\":\"York\"}}")
+
 # Inside a decoder, `Decode.of_result` lets a path stand where a decoder is
 # wanted: here, each item's quantity.
 total : Json -> Result(Nat, DecodeError)
@@ -59,15 +70,12 @@ expect Json.from_str("[1,\n 2,]").map_error(|error| (error.line(), error.column(
 
 # The customer's name from the JSON on standard input, or what was wrong.
 app : {stdin: List(U8), *} -> Str
-app(input) -> (
-  Str.from_utf8(input.stdin) is Ok(text) else return "error: standard input is not UTF-8"
-  Json.from_str(text) is (
-    Ok(document) then document.get("customer").try_map(.get("name")) is (
-      Ok(name) then name.encode()
-      Error(error) then "error: ${error.message()}"
-    )
+app(input) -> Json.from_utf8(input.stdin) is (
+  Ok(document) then document.get("customer").try_map(.get("name")) is (
+    Ok(name) then name.encode()
     Error(error) then "error: ${error.message()}"
   )
+  Error(error) then "error: ${error.message()}"
 )
 
 main!(host) -> host.run_stdin!(app)
