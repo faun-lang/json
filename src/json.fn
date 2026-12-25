@@ -1,15 +1,16 @@
-# JSON: text parsed into a `Json` tree and a tree rendered as text, and a
-# tree decoded into typed values or built from them.
+# Parses JSON text into a `Json` tree, renders a tree as text, and converts a
+# tree to and from types of your own.
 #
-# Parsing is exact. An integer is an `Int` of any size; a number with a
-# fraction or an exponent is the nearest `F64`; a string's escapes,
-# surrogate pairs included, decode to UTF-8; and an error says the line and
-# column where parsing stopped.
+# An integer is an `Int` of any size, and a number with a fraction or an
+# exponent is the nearest `F64`. The escapes in a string, including surrogate
+# pairs, decode to UTF-8. An error gives the line and column where parsing
+# stopped.
 #
-# Nothing is derived. A type's `from_json` reads its members by name through
-# `Fields`, each required, with a default, or optional, and rejects members
-# it did not read. Its `to_json` builds an object from a list of pairs.
-# `fields.decode(name)` finds the `from_json` of the type it reads.
+# You write the codec of a type yourself. Its `from_json` reads the members by
+# name through `Fields`, where each is required, has a default or is optional.
+# `Fields.finish` then rejects any member that was not read. Its `to_json`
+# builds an object from a list of pairs. `fields.decode(name)` uses the
+# `from_json` of the type that the member is decoded to.
 
 package {}
 
@@ -20,9 +21,9 @@ export {
 # A JSON value, as RFC 8259 defines one.
 #
 # A number is a `Float` when it has a fraction or an exponent and an `Int`
-# otherwise. An object is a list of its members in the order written, names
-# written twice included. To look up many names in a large object, decode it
-# to a `Map` with `object_of`.
+# otherwise. An object is a list of its members in the order written, including
+# any repeated names. To look up many names in a large object, decode it to a
+# `Map` with `object_of`.
 Json : [
   Null,
   Bool(Bool),
@@ -35,18 +36,20 @@ Json : [
   # Parses JSON text, or returns a `ParseError` when the text is not one JSON
   # value.
   #
-  # Whitespace may surround the value, and nothing else may follow it. The
-  # grammar is RFC 8259's: `[1,]` and `01` are rejected. A number without a
-  # fraction or an exponent is an `Int`, every digit kept; one with either is
-  # the nearest `F64`, and one too big to be finite fails with `NumberTooBig`.
-  # Arrays and objects may nest 512 deep; deeper fails with `NestedTooDeep`.
-  # See also `from_utf8`.
+  # Whitespace can surround the value. Any other text after it fails with
+  # `TrailingInput`. The grammar is exactly that of RFC 8259, so `[1,]` and `01`
+  # are rejected. A number without a fraction or an exponent is an `Int` of any
+  # size. A number with either is the nearest `F64`, and fails with
+  # `NumberTooBig` when it is too large to be finite. Arrays and objects can
+  # nest 512 deep, and a deeper document fails with `NestedTooDeep`. See also
+  # `from_utf8`.
   from_str : Str -> Result(Json, ParseError)
   from_str(text) -> parse(text.to_utf8())
   expect Json.from_str(" [1, \"a\", null] ") == Ok(Array([Int(1), String("a"), Null]))
   expect Json.from_str("[1,]").is_error()
 
-  # Parses JSON text from its UTF-8 bytes, as a file or a request gives them.
+  # Parses JSON text from its UTF-8 bytes, such as the contents of a file or a
+  # request.
   #
   # Bytes that are not UTF-8 inside a string fail with `InvalidUnicode`, and
   # elsewhere with `UnexpectedToken`. See also `from_str`.
@@ -79,11 +82,12 @@ Json : [
   )
   expect Json.decode_utf8("[1, 2]".to_utf8(), .array(Json.nat)) == Ok([1, 2])
 
-  # Renders the tree as compact JSON text, every member and element in order.
+  # Renders the tree as compact JSON text, with every member and element in
+  # order.
   #
-  # A `Float` is written as Faun writes the `F64`, which parses back as the
-  # same number. One that is not finite has no JSON spelling and is written
-  # `null`. See also `pretty`.
+  # A `Float` is written in the same form as an `F64` in Faun, which parses back
+  # to the same number. JSON has no way to write a float that is not finite, so
+  # it is written as `null`. See also `pretty`.
   encode : Json -> Str
   encode(value) -> write("", value)
   expect Object([("n", Int(2)), ("ok", Bool(True))]).encode() == "{\"n\":2,\"ok\":true}"
@@ -102,10 +106,10 @@ Json : [
   # Returns an object's member with the given name, or `Error(MissingField)`
   # when there is none.
   #
-  # A value that is not an object fails with `Unexpected`. Of a name
-  # written twice, the last is returned, as JavaScript does. Its error is a
-  # `DecodeError`, as a leaf decoder's is, so a path of `get`, `at` and a
-  # decoder chains with `try_map` or `?`. See also `at`.
+  # A value that is not an object fails with `Unexpected`. When the name is
+  # repeated, the last value is returned, as in JavaScript. The error is a
+  # `DecodeError`, like that of a decoder, so you can chain `get`, `at` and a
+  # decoder with `try_map` or `?`. See also `at`.
   get : (Json, Str) -> Result(Json, DecodeError)
   get(Object([*_, (key, member)]), name) if key == name then Ok(member)
   get(Object([*rest, _]), name) -> Object(rest).get(name)
@@ -134,9 +138,9 @@ Json : [
   # Returns the object with the member set to a value, or fails with
   # `Unexpected` when the tree is not an object.
   #
-  # A member of that name keeps its place, and a new one goes last. Of a name
-  # written twice, the first is set and the others are removed. See also
-  # `remove`.
+  # An existing member keeps its place, and a new member goes last. When the
+  # name is repeated, the first member is set and the others are removed. See
+  # also `remove`.
   insert : (Json, Str, Json) -> Result(Json, DecodeError)
   insert(Object(members), name, value) -> Ok(Object(with_member(members, name, value)))
   insert(value, _, _) -> Error(Unexpected("an object", value))
@@ -145,7 +149,7 @@ Json : [
   expect Object([("a", Int(1))]).insert("b", Null) == Ok(Object([("a", Int(1)), ("b", Null)]))
   expect Null.insert("a", Null) == Error(Unexpected("an object", Null))
 
-  # Returns the object without the members of a name, or fails with
+  # Returns the object without any members of the given name, or fails with
   # `Unexpected` when the tree is not an object.
   #
   # An object without the name is returned as it is. See also `insert`.
@@ -229,9 +233,10 @@ Json : [
   f32(value) -> f64(value).map(F32.round_of_f64)
   expect Float(0.1).f32().result() == Ok(0.1)
 
-  # Decodes a string through a converter, such as a tag's own reader.
+  # Decodes a string and converts it with a function, such as one that reads a
+  # tag.
   #
-  # The converter's error is the decode's error, unchanged.
+  # An error from the function becomes the error of the decode, unchanged.
   string_as : (Json, Str -> Result(a, DecodeError)) -> Decode(a)
   string_as(String(text), convert) -> Decode.of_result(convert(text))
   string_as(value, _) -> unexpected("a string", value)
@@ -277,7 +282,7 @@ Json : [
   of_bool : Bool -> Json
   of_bool(flag) -> Bool(flag)
 
-  # Returns a JSON integer, every digit kept.
+  # Returns a JSON integer of any size.
   of_int : Int -> Json
   of_int(n) -> Int(n)
 
@@ -303,13 +308,13 @@ Json : [
 
   # Returns a JSON number.
   #
-  # `encode` writes one that is not finite as `null`.
+  # `encode` writes a float that is not finite as `null`.
   of_f64 : F64 -> Json
   of_f64(x) -> Float(x)
 
   # Returns a JSON number, the shortest decimal that is nearest to the `F32`.
   #
-  # `encode` writes one that is not finite as `null`.
+  # `encode` writes a float that is not finite as `null`.
   of_f32 : F32 -> Json
   of_f32(x) -> Float(F64.from_str(x.inspect()).ok_or(F64.of_f32(x)))
   expect Json.of_f32(0.1).encode() == "0.1"
@@ -336,17 +341,17 @@ Json : [
   object(members) -> Object(members)
   expect Json.object([("a", Json.of_nat(1)), ("b", Json.of_bool(True))]).encode() == "{\"a\":1,\"b\":true}"
 
-  # Returns whether two trees are equal, member order included.
+  # Returns whether two trees are equal, including the order of members.
   equals : (Json, Json) -> Bool
 
-  # Writes the tree as Faun source does. `encode` writes it as JSON.
+  # Returns the tree as Faun source. `encode` returns it as JSON.
   inspect : Json -> Str
   expect Array([Int(1), Null]).inspect() == "Array([Int(1), Null])"
 )
 
-# Why parsing stopped, and the line and column where it did.
+# The reason that parsing stopped, with its line and column.
 ParseError : {problem: Problem, line: Nat, column: Nat}.(
-  # Describes the problem and where it is, as
+  # Describes the problem with its line and column, such as
   # `unexpected JSON token at line 1, column 10`.
   message : ParseError -> Str
   message(ParseError({problem, line, column})) ->
@@ -354,7 +359,7 @@ ParseError : {problem: Problem, line: Nat, column: Nat}.(
   expect Json.from_str("[1, x]").map_error(.message()) ==
     Error("unexpected JSON token at line 1, column 5")
 
-  # Returns what stopped parsing.
+  # Returns the problem that stopped parsing.
   problem : ParseError -> Problem
   problem(error) -> error.problem
   expect Json.from_str("[1 2]").map_error(.problem()) == Error(ExpectedCommaOrEnd)
@@ -372,11 +377,11 @@ ParseError : {problem: Problem, line: Nat, column: Nat}.(
   # Returns whether two parse errors are the same problem at the same place.
   equals : (ParseError, ParseError) -> Bool
 
-  # Writes the error as Faun source does. `message` describes it in words.
+  # Returns the error as Faun source. `message` describes it in words.
   inspect : ParseError -> Str
 )
 
-# What stopped parsing.
+# The reason that parsing stopped.
 Problem : [
   UnexpectedEnd,
   UnexpectedToken,
@@ -407,16 +412,16 @@ Problem : [
   # Returns whether two problems are the same.
   equals : (Problem, Problem) -> Bool
 
-  # Writes the problem as Faun source does. `message` describes it in words.
+  # Returns the problem as Faun source. `message` describes it in words.
   inspect : Problem -> Str
 )
 
-# Why decoding failed.
+# The reason that decoding failed.
 #
-# `Unexpected` has what was expected and the value found. `AtField` and
-# `AtIndex` say where inside an object or an array an error is. Return
-# `InvalidValue` with a message of your own for a value your program cannot
-# use.
+# `Unexpected` holds a description of the expected value, and the value found.
+# `AtField` and `AtIndex` give the position of an error inside an object or an
+# array. Return `InvalidValue` with a message of your own for a value your
+# program cannot use.
 DecodeError : [
   Unexpected(Str, Json),
   MissingField(Str),
@@ -429,9 +434,10 @@ DecodeError : [
   InvalidValue(Str),
   InvalidJson(ParseError)
 ].(
-  # Describes the error, after the path to where it is.
+  # Describes the error in words, after the path to the value.
   #
-  # A name in the path that is not letters, digits, `_` and `-` is in quotes.
+  # A name in the path is in quotes unless it has only ASCII letters, digits,
+  # `_` and `-`.
   message : DecodeError -> Str
   message(error) -> describe_at(error, "")
   expect AtField("servers", AtIndex(1, MissingField("port"))).message() ==
@@ -442,24 +448,24 @@ DecodeError : [
   # Returns whether two decode errors are the same.
   equals : (DecodeError, DecodeError) -> Bool
 
-  # Writes the error as Faun source does. `message` describes it in words.
+  # Returns the error as Faun source. `message` describes it in words.
   inspect : DecodeError -> Str
 )
 
-# A decoded value or the reason decoding failed.
+# A decoded value, or the reason that decoding failed.
 #
-# It also carries which members of an object it read, so `Fields.finish` can
-# reject a member no field read, or one read twice.
+# It also records which members of an object were read, so that `Fields.finish`
+# can reject a member that was not read or was read twice.
 Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
-  # Returns a value that is decoded already, such as a variant with no members.
+  # Returns a decode that succeeds with the given value, such as a variant with
+  # no members.
   of : a -> Decode(a)
   of(value) -> Decoded(value, [])
   expect Decode.of(1).result() == Ok(1)
 
-  # Combines two decodes into one, or fails with the first one's error.
+  # Combines two decodes into one, or fails with the first error.
   #
-  # A record builder pairs a record's fields this way:
-  # `Decode.sequence.{name: ..., age: ...}`.
+  # Use it to build a record: `Decode.sequence.{name: ..., age: ...}`.
   sequence : (Decode(a), Decode(b), (a, b) -> c) -> Decode(c)
   sequence(Failed(error), _, _) -> Failed(error)
   sequence(_, Failed(error), _) -> Failed(error)
@@ -490,9 +496,9 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
 
   # Continues with a decode chosen by the decoded value.
   #
-  # Use it to check a value, or to read a tag that says which members to
-  # expect. The members both decodes read are kept together, as `sequence`
-  # keeps them, so `Fields.finish` still sees every one.
+  # Use it to check a value, or to read a tag that determines which members to
+  # expect. The result records the members that either decode read, as with
+  # `sequence`, so `Fields.finish` can check them all.
   try_map : (Decode(a), a -> Decode(b)) -> Decode(b)
   try_map(Failed(error), _) -> Failed(error)
   try_map(Decoded(value, used), next) -> next(value) is (
@@ -505,8 +511,8 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
     .result() == Ok(7)
 )
 
-# A member read by name: absent, decoded or rejected. `required`, `default`
-# and `optional` say what an absent one means.
+# The result of reading a member by name: absent, decoded or rejected.
+# `required`, `default` and `optional` choose the result for an absent member.
 Field(a) : [Absent(Str), Value(Nat, a), Failed(DecodeError)].(
   # Returns the member's decode, or fails with `MissingField` when it is absent.
   required : Field(a) -> Decode(a)
@@ -534,20 +540,20 @@ Field(a) : [Absent(Str), Value(Nat, a), Failed(DecodeError)].(
 
 # An object's members, to be read by name.
 Fields : Result(List((Str, Json)), DecodeError).(
-  # Binds an object's members to be read by name.
+  # Returns the fields of an object, to read by name.
   #
-  # A value that is not an object binds too, and every read of it fails with
-  # `Unexpected`, so a decoder is written the same whatever it is
-  # passed.
+  # For any other value, each read fails with `Unexpected`, so a decoder does
+  # not need to check for an object first.
   of : Json -> Fields
   of(Object(members)) -> Fields(Ok(members))
   of(value) -> Fields(Error(Unexpected("an object", value)))
 
-  # Returns the decode, or fails when the object has a member nothing read.
+  # Returns the decode, or fails when the object has a member that it did not
+  # read.
   #
-  # A member whose name nothing read fails with `UnknownField`, and a second of
-  # a name read with `DuplicateField`. Two decodes that read the same member
-  # fail with `OverlappingFields`. See also `finish_loose`.
+  # The error is `DuplicateField` when another member of the same name was read,
+  # and `UnknownField` otherwise. Two decodes that read the same member fail
+  # with `OverlappingFields`. See also `finish_loose`.
   finish : (Fields, Decode(a)) -> Decode(a)
   finish(Fields(Ok(members)), decoded) -> finish_object(members, decoded)
   finish(Fields(Error(error)), _) -> Decode.Failed(error)
@@ -560,11 +566,10 @@ Fields : Result(List((Str, Json)), DecodeError).(
     fields.finish(fields.nat("port").required()).result() == Error(UnknownField("hots"))
   )
 
-  # Returns the decode, letting members nothing read pass, for input that may
-  # grow.
+  # Returns the decode, and accepts members that it did not read.
   #
-  # Of a name written twice, the last is read, as `Json.get` does. See also
-  # `finish`.
+  # Use it for input that may gain members later. When a name is repeated, the
+  # last value is read, as with `Json.get`. See also `finish`.
   finish_loose : (Fields, Decode(a)) -> Decode(a)
   finish_loose(Fields(Ok(_)), decoded) -> decoded.map(|value| value)
   finish_loose(Fields(Error(error)), _) -> Decode.Failed(error)
@@ -580,10 +585,10 @@ Fields : Result(List((Str, Json)), DecodeError).(
   field(Fields(Ok(members)), name, decode) -> scan_field(members, name, decode)
   field(Fields(Error(error)), _, _) -> Field.Failed(error)
 
-  # Looks up a member by name and decodes it by its type's own `from_json`.
+  # Looks up a member by name and decodes it with the `from_json` of its type.
   #
-  # The type the member is read into chooses the decoder, so codecs compose
-  # without naming each other. Here `owner` is read by `User.from_json`:
+  # The decoder depends on the type that the member is decoded to. Here `owner`
+  # is a `User`, so `User.from_json` decodes it:
   #
   # ```faun
   # Log : {owner: User}.(
@@ -656,13 +661,14 @@ Fields : Result(List((Str, Json)), DecodeError).(
 
 # Parsing ------------------------------------------------------------------
 
-# Why parsing stopped, and the input from where it did, which says where.
+# The reason that parsing stopped, and the input left at that point, which gives
+# the position.
 Stop = (Problem, List(U8))
 
-# What was read, and the input after it.
+# The value read, and the input after it.
 Parsed(a) = Result((a, List(U8)), Stop)
 
-# Each level nested in a document is a call, so this bounds the stack that a
+# Each nested level is a recursive call, so this limits the stack that a
 # document can use.
 deepest : Nat
 deepest = 512
@@ -700,7 +706,8 @@ parse_value(bytes, depth) -> skip_space(bytes) is (
   at then stopped(UnexpectedToken, at)
 )
 
-# The rest of an array, from an element on, `values` being those before it.
+# The rest of an array, from its next element. `values` holds the elements
+# before it.
 parse_array : (List(U8), List(Json), Nat) -> Parsed(Json)
 parse_array(bytes, values, depth) -> (
   (value, after) = parse_value(bytes, depth)?
@@ -712,7 +719,8 @@ parse_array(bytes, values, depth) -> (
   )
 )
 
-# The rest of an object, from a name on, `members` being those before it.
+# The rest of an object, from its next name. `members` holds the members before
+# it.
 parse_object : (List(U8), List((Str, Json)), Nat) -> Parsed(Json)
 parse_object(bytes, members, depth) -> (
   (name, after_name) = parse_name(skip_space(bytes))?
@@ -736,7 +744,7 @@ parse_name(['"', *quoted]) -> (
 )
 parse_name(at) -> stopped(UnexpectedToken, at)
 
-# The problem, or that the input ended where nothing is left of it.
+# The problem, or `UnexpectedEnd` when no input is left.
 stopped : (Problem, List(U8)) -> Result(_, Stop)
 stopped(_, []) -> Error((UnexpectedEnd, []))
 stopped(problem, at) -> Error((problem, at))
@@ -748,8 +756,7 @@ is_space(byte) -> byte is (' ' | '\n' | '\r' | '\t')
 skip_space : List(U8) -> List(U8)
 skip_space(bytes) -> bytes.drop_while(is_space)
 
-# A string after its opening quote. One with no escape is a stretch of the
-# input.
+# A string after its opening quote. Without escapes, it is a slice of the input.
 parse_text : List(U8) -> Parsed(Str)
 parse_text(bytes) -> (
   rest = bytes.drop_while(is_plain)
@@ -766,11 +773,11 @@ text_of(read, rest) -> Str.from_utf8(read) is (
   Error(NotUtf8) then Error((InvalidUnicode, rest))
 )
 
-# A byte that stands for itself in a string.
+# Returns whether a byte can appear in a string without an escape.
 is_plain : U8 -> Bool
 is_plain(byte) -> byte != '"' & byte != '\\' & byte >= 32
 
-# The rest of a string, `read` being the bytes before it.
+# The rest of a string. `read` holds the bytes before it.
 parse_escapes : (List(U8), List(U8)) -> Parsed(Str)
 parse_escapes(['"', *rest], read) -> text_of(read, rest)
 parse_escapes(at is ['\\', 'u', *rest], read) -> (
@@ -784,7 +791,7 @@ parse_escapes(at is ['\\', escaped, *rest], read) -> unescaped(escaped) is (
 parse_escapes([byte, *rest], read) if is_plain(byte) then parse_escapes(rest, read.append(byte))
 parse_escapes(at, _) -> stopped(InvalidString, at)
 
-# The byte that a backslash before this one stands for.
+# The byte that a backslash followed by this byte stands for.
 unescaped : U8 -> Result(U8, [Unknown])
 unescaped('"') -> Ok('"')
 unescaped('\\') -> Ok('\\')
@@ -796,8 +803,9 @@ unescaped('r') -> Ok('\r')
 unescaped('t') -> Ok('\t')
 unescaped(_) -> Error(Unknown)
 
-# The character that `\u` before these bytes begins. One outside the first
-# 65,536 is written as two escapes, a high surrogate and a low one.
+# The character of a `\u` escape, from the bytes after the `\u`. A character
+# outside the first 65,536 is written as two escapes, a high surrogate and a low
+# one.
 parse_codepoint : List(U8) -> Result((Nat, List(U8)), [NotHex, LoneSurrogate])
 parse_codepoint([a, b, c, d, *rest]) -> hex4(a, b, c, d)? is (
   high is 0xd800..0xdbff then (
@@ -842,9 +850,10 @@ hex_digit(b is 'a'..'f') -> Ok(b.to_nat() - 'a' + 10)
 hex_digit(b is 'A'..'F') -> Ok(b.to_nat() - 'A' + 10)
 hex_digit(_) -> Error(NotHex)
 
-# A number, `bytes` beginning with its first character. Its text runs as
-# far as characters a number may hold, and must be one whole: `-`, then `0`
-# or digits not led by `0`, then an optional fraction and exponent.
+# A number at the start of `bytes`. Its text is the longest run of characters
+# that can occur in a number. All of it must be one number: an optional `-`,
+# then `0` or digits that do not start with `0`, then an optional fraction and
+# exponent.
 parse_number : List(U8) -> Parsed(Json)
 parse_number(bytes) -> (
   text = bytes.keep_while(in_number)
@@ -860,7 +869,8 @@ parse_number(bytes) -> (
 in_number : U8 -> Bool
 in_number(b) -> b.is_ascii_digit() | b == '-' | b == '+' | b == '.' | b == 'e' | b == 'E'
 
-# Nothing, where `text` is one number; otherwise where it stops being one.
+# Succeeds when all of `text` is one number. Otherwise the error gives the point
+# where it stops being one.
 number_end : List(U8) -> Result({}, Stop)
 number_end(['-', *rest]) -> magnitude_end(rest)
 number_end(text) -> magnitude_end(text)
@@ -870,7 +880,8 @@ magnitude_end(['0', *rest]) -> integer_end(rest)
 magnitude_end(text is [first, *_]) if first.is_ascii_digit() then integer_end(text.drop_while(.is_ascii_digit()))
 magnitude_end(text) -> Error((InvalidNumber, text))
 
-# After the integer part: a digit here follows a leading zero, as in `01`.
+# Checks the text after the integer part. A digit here follows a leading zero,
+# as in `01`.
 integer_end : List(U8) -> Result({}, Stop)
 integer_end(text is [next, *_]) if next.is_ascii_digit() then Error((InvalidNumber, text))
 integer_end(['.', *rest]) -> fraction_end(digits_end(rest)?)
@@ -881,7 +892,7 @@ fraction_end([e, sign, *rest]) if (e == 'e' | e == 'E') & (sign == '+' | sign ==
 fraction_end([e, *rest]) if e == 'e' | e == 'E' then whole(digits_end(rest)?)
 fraction_end(text) -> whole(text)
 
-# What follows one digit or more.
+# The text after one or more digits.
 digits_end : List(U8) -> Result(List(U8), Stop)
 digits_end(text is [first, *_]) if first.is_ascii_digit() then Ok(text.drop_while(.is_ascii_digit()))
 digits_end(text) -> Error((InvalidNumber, text))
@@ -890,8 +901,8 @@ whole : List(U8) -> Result({}, Stop)
 whole([]) -> Ok({})
 whole(text) -> Error((InvalidNumber, text))
 
-# `problem` placed in `input` where `rest` begins: lines counted by line
-# feeds, columns by characters, a UTF-8 continuation byte counting none.
+# The error for `problem` at the point in `input` where `rest` begins. A column
+# counts characters, so UTF-8 continuation bytes are left out.
 located : (List(U8), Problem, List(U8)) -> ParseError
 located(input, problem, rest) -> (
   read = input.keep(input.size() - rest.size())
@@ -905,7 +916,8 @@ located(input, problem, rest) -> (
 unexpected : (Str, Json) -> Decode(_)
 unexpected(expected, found) -> Decode.Failed(Unexpected(expected, found))
 
-# An integer that is not negative, by a converter that may find it too big.
+# Decodes an integer that is not negative with a converter, which fails when the
+# integer is too large.
 natural : (Json, Str, Nat -> Result(a, e)) -> Decode(a)
 natural(value is Int(n), expected, convert) ->
   Nat.from_int(n).set_error({}).try_map(|size| convert(size).set_error({})) is (
@@ -914,7 +926,7 @@ natural(value is Int(n), expected, convert) ->
   )
 natural(value, expected, _) -> unexpected(expected, value)
 
-# The error's text, `path` leading to the value it is about.
+# The error's text. `path` is the path to the value.
 describe_at : (DecodeError, Str) -> Str
 describe_at(AtField(name, error), "") -> describe_at(error, path_name(name))
 describe_at(AtField(name, error), path) -> describe_at(error, "${path}.${path_name(name)}")
@@ -933,7 +945,7 @@ describe(InvalidValue(message)) -> message
 describe(InvalidJson(error)) -> error.message()
 describe(AtField(_, error) | AtIndex(_, error)) -> describe(error)
 
-# A number is shown itself, since its size or fraction may be what is wrong.
+# A number is shown in full, since its size or fraction may be the problem.
 kind_of : Json -> Str
 kind_of(Null) -> "null"
 kind_of(Bool(_)) -> "a boolean"
@@ -943,7 +955,7 @@ kind_of(String(_)) -> "a string"
 kind_of(Array(_)) -> "an array"
 kind_of(Object(_)) -> "an object"
 
-# A member's name as a path writes it: in quotes where it could be misread.
+# A member's name as it appears in a path, in quotes when it could be misread.
 path_name : Str -> Str
 path_name(name) ->
   if !name.is_empty() & name.to_utf8().all(is_bare) then name else write_string("", name)
@@ -956,7 +968,7 @@ expect AtField("a b", AtField("", MissingField("c.d"))).message() ==
 expect AtIndex(0, Unexpected("an integer", Float(1.5))).message() ==
   "`[0]`: expected an integer, found 1.5"
 
-# The last member named `wanted`, by `decode`.
+# Decodes the last member named `wanted`.
 scan_field : (List((Str, Json)), Str, Json -> Decode(a)) -> Field(a)
 scan_field([], wanted, _) -> Absent(wanted)
 scan_field([*before, (name, value)], wanted, decode) if name == wanted then
@@ -967,9 +979,9 @@ found_field : (Decode(a), Str, Nat) -> Field(a)
 found_field(Decode.Failed(error), name, _) -> Field.Failed(AtField(name, error))
 found_field(Decoded(found, _), _, place) -> Value(place, found)
 
-# `decoded`, where it read each of the object's members once. Where one was
-# never read, the first such is rejected: as a second of a name read, or as
-# unknown. One read twice is an overlap.
+# Returns the decode when it read each of the object's members once. A member
+# read twice is an overlap. Otherwise the first member that was not read is
+# rejected, as a duplicate or as unknown.
 finish_object : (List((Str, Json)), Decode(a)) -> Decode(a)
 finish_object(_, Decode.Failed(error)) -> Decode.Failed(error)
 finish_object(members, Decoded(value, used)) -> marked(used, List.repeat(False, members.size())) is (
@@ -978,15 +990,15 @@ finish_object(members, Decoded(value, used)) -> marked(used, List.repeat(False, 
   Ok(marks) then Decode.Failed(unread(members.zip(marks)))
 )
 
-# `marks` with each of `places` set, rejected where one already is.
+# Sets each of `places` in `marks`, or fails when one is already set.
 marked : (List(Nat), List(Bool)) -> Result(List(Bool), [Overlap])
 marked([], marks) -> Ok(marks)
 marked([place, *rest], marks)
   if marks.get(place).ok_or(False) then Error(Overlap)
   else marked(rest, marks.set(place, True))
 
-# Why the first member not marked was not read: a member of the same name
-# was, or nothing read the name.
+# The error for the first member that is not marked: a duplicate when another
+# member of the same name was read, and otherwise an unknown field.
 unread : List(((Str, Json), Bool)) -> DecodeError
 unread(members) -> members.find(|(_, is_read)| !is_read) is (
   Ok(((name, _), _)) if members.any(|((other, _), is_read)| is_read & other == name) then DuplicateField(name)
@@ -994,8 +1006,9 @@ unread(members) -> members.find(|(_, is_read)| !is_read) is (
   Error(Missing) then OverlappingFields
 )
 
-# An array's elements from `index` on, `done` holding those decoded so far
-# backwards. A loop, so an array of any length is read in constant stack.
+# Decodes an array's elements from `index`. `done` holds the elements decoded so
+# far, in reverse. It is a loop, so the stack stays constant for an array of any
+# length.
 decode_values : (List(Json), Json -> Decode(a), Nat, List(a)) -> Decode(List(a))
 decode_values([], _, _, done) -> Decode.of(done.reverse())
 decode_values([value, *rest], decode, index, done) -> decode(value) is (
@@ -1003,7 +1016,7 @@ decode_values([value, *rest], decode, index, done) -> decode(value) is (
   Decoded(found, _) then decode_values(rest, decode, index + 1, [found, *done])
 )
 
-# An object's members into `map`, each value by `decode`.
+# Decodes an object's members into `map`, each value with `decode`.
 decode_members : (List((Str, Json)), Json -> Decode(a), Map(Str, a)) -> Decode(Map(Str, a))
 decode_members([], _, map) -> Decode.of(map)
 decode_members([(name, _), *], _, map) if map.contains(name) then Decode.Failed(DuplicateField(name))
@@ -1015,7 +1028,8 @@ member_decoded(Decode.Failed(error), name, _, _, _) -> Decode.Failed(AtField(nam
 member_decoded(Decoded(found, _), name, rest, decode, map) ->
   decode_members(rest, decode, map.insert(name, found))
 
-# The first member of the name, if any, set to the value, and no other of it.
+# Sets the first member of the name to the value and removes the others. A new
+# name goes last.
 with_member : (List((Str, Json)), Str, Json) -> List((Str, Json))
 with_member(members, name, value) -> (
   (before, from) = members.split_at(members.find_index(|(key, _)| key == name).ok_or(members.size()))
@@ -1072,7 +1086,7 @@ write_separated(text, [first, *rest], separator, write_item) -> rest.fold(
   |written, item| write_item(written.concat(separator), item),
 )
 
-# `text`, then the string in quotes, escaped where it must be.
+# `text`, then the string in quotes, with escapes where it needs them.
 write_string : (Str, Str) -> Str
 write_string(text, string) if string.to_utf8().all(is_plain) then
   text.concat("\"").concat(string).concat("\"")
@@ -1081,8 +1095,8 @@ write_string(text, string) -> (
   text.concat("\"").concat(escaped).concat("\"")
 )
 
-# The escapes `parse_string` reads, the other way. Backspace and form feed
-# are their scalars, 8 and 12, which have no escape of Faun's own.
+# The inverse of `unescaped`. Backspace and form feed are written as 8 and 12,
+# since Faun has no escapes for them.
 escape_byte : U8 -> List(U8)
 escape_byte('"') -> ['\\', '"']
 escape_byte('\\') -> ['\\', '\\']
@@ -1106,54 +1120,52 @@ stops : (Str, Problem, Nat, Nat) -> Bool
 stops(text, problem, line, column) ->
   Json.from_str(text) == Error(ParseError({problem: problem, line: line, column: column}))
 
-# Integers keep every digit; a fraction or an exponent makes a float.
+# An integer can be any size. A fraction or an exponent makes a float.
 expect parses("-12345678901234567890", Int(-12345678901234567890))
 expect parses("1.5", Float(1.5)) & parses("1e3", Float(1000.0)) & parses("-2.5E-3", Float(-0.0025))
 expect parses("0", Int(0)) & parses("-0", Int(0)) & parses("0.0", Float(0.0))
 expect stops("01", InvalidNumber, 1, 2) & stops("1.", InvalidNumber, 1, 3) & stops("-", InvalidNumber, 1, 2)
 expect stops("1e", InvalidNumber, 1, 3) & stops("[1, 2-3]", InvalidNumber, 1, 6)
 
-# The grammar is JSON's exactly: a comma promises another element.
+# The grammar is exactly JSON's, so a comma must have another element after it.
 expect stops("[1,]", UnexpectedToken, 1, 4) & stops("{\"a\":1,}", UnexpectedToken, 1, 8)
 expect stops("{\"a\" 1}", ExpectedColon, 1, 6) & stops("[1 2]", ExpectedCommaOrEnd, 1, 4)
 expect stops("", UnexpectedEnd, 1, 1) & stops("[", UnexpectedEnd, 1, 2) & stops("1 2", TrailingInput, 1, 3)
 
-# A position counts lines and characters, so an error far into a document
-# is found where it is.
+# A position is a line and a column, and the column counts characters.
 expect stops("{\n  \"name\": \"é\",\n  \"age\": 3x\n}", ExpectedCommaOrEnd, 3, 11)
 expect Json.from_str("[1,]").map_error(.message()) == Error("unexpected JSON token at line 1, column 4")
 
-# Escapes, a surrogate pair among them, decode to UTF-8; a lone surrogate
-# and a control character do not.
+# Escapes, including a surrogate pair, decode to UTF-8. A lone surrogate and a
+# control character are errors.
 expect parses("\"\\u0041\\uD83D\\uDE00\\n\"", String("A😀\n"))
 expect stops("\"\\uDE00\"", InvalidUnicode, 1, 2) & stops("\"a\\qb\"", InvalidEscape, 1, 3)
 expect stops("\"a\nb\"", InvalidString, 1, 3)
 expect stops("\"\\uD83D\\u0041\"", InvalidUnicode, 1, 2) & stops("\"\\u12\"", InvalidUnicode, 1, 2)
 expect parses("\"\\u00e9\\u20AC\\/\\b\\f\"", String(Str.from_utf8([0xc3, 0xa9, 0xe2, 0x82, 0xac, '/', 8, 12]).ok_or("")))
 
-# Input that ends early says so wherever it ends.
+# Input that ends early fails with `UnexpectedEnd`, wherever it ends.
 expect ["[1", "[1,", "{\"a\"", "{\"a\":", "{\"a\":1", "{", "\"a", "\"\\n"].all(|text|
   stops(text, UnexpectedEnd, 1, text.size() + 1)
 )
 
-# A deep document is an error, not the end of the stack, and a float too big
-# to be finite is not read as one that `encode` could not write.
+# A document nested too deep is an error. So is a float too large to be finite,
+# since `encode` could not write it back.
 nested : Nat -> Str
 nested(depth) -> "[".repeat(depth).concat("]".repeat(depth))
 
 expect Json.from_str(nested(512)).is_ok() & stops(nested(513), NestedTooDeep, 1, 513)
 expect stops("[[],[1e400]]", NumberTooBig, 1, 6) & parses("1e-400", Float(0.0))
 
-# Rendering writes what parsing reads, and a float that is not finite as
-# `null`, which JSON has in place of it.
+# A float that is not finite is written as `null`.
 expect Json.object([("a", Array([Int(1), Float(0.5), Null])), ("b", String("q\"\n"))]).encode() ==
   "{\"a\":[1,0.5,null],\"b\":\"q\\\"\\n\"}"
 expect Float(F64.infinity).encode() == "null" & Float(1.0e21).encode() == "1.0e21"
 expect Json.object([("a", Array([Int(1), Int(2)])), ("b", Object([])), ("c", Array([]))]).pretty() ==
   "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {},\n  \"c\": []\n}"
 
-# A tree is read without decoding by name and index, each step a `Result`
-# that `?` passes on.
+# A tree can be read by name and index without a decoder. Each step returns a
+# `Result`, so it can end with `?`.
 first_user_name : Json -> Result(Json, DecodeError)
 first_user_name(document) -> (
   users = document.get("users")?
@@ -1164,8 +1176,8 @@ first_user_name(document) -> (
 expect Json.from_str("{\"users\":[{\"name\":\"Ada\"}]}").map(first_user_name) == Ok(Ok(String("Ada")))
 expect Object([]).get("x") == Error(MissingField("x")) & Array([Null]).at(1) == Error(MissingIndex(1))
 
-# A strict object rejects a member nothing read, a second of a name read as
-# written twice; a loose one reads the last. Reading one member twice is
+# A strict object rejects a member that was not read, including a repeated one.
+# A loose object uses the last of a repeated name. Reading one member twice is
 # an overlap.
 pair : (Str, Bool) -> Result({a: Nat, b: Nat}, DecodeError)
 pair(text, strict) -> (
