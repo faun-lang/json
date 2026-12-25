@@ -32,7 +32,7 @@ Point : {x: Int, y: Int}.(
 expect Point({x: 1, y: -2}).to_json().encode() == "{\"x\":1,\"y\":-2}"
 expect Json.decode_str("{\"x\":1,\"y\":-2}", Point.from_json) == Ok(Point({x: 1, y: -2}))
 expect Json.decode_str("{\"x\":1}", Point.from_json).map_error(.message()) ==
-  Error("missing JSON field `y`")
+  Error("missing field `y`")
 ```
 
 A document can also be read without a type for it. `get`, `at` and a leaf
@@ -46,7 +46,7 @@ document = Json.from_str("{\"user\":{\"tags\":[\"a\",\"b\"]}}").ok_or(Json.Null)
 expect document.get("user").try_map(.get("tags")).try_map(.at(1)).try_map(.string().result()) ==
   Ok("b")
 expect document.get("user").try_map(.get("name")).map_error(.message()) ==
-  Error("missing JSON field `name`")
+  Error("missing field `name`")
 expect Json.decode_str("[1,]", Json.nat).map_error(.message()) ==
   Error("unexpected JSON token at line 1, column 4")
 ```
@@ -65,22 +65,23 @@ faster.
 
 | Work                                    | Time  |
 | --------------------------------------- | ----: |
-| Parse a message                         | 0.41× |
-| Parse floats                            | 0.96× |
-| Parse text with escapes                 | 0.76× |
-| Parse a message, lean Rust tree         | 0.80× |
-| Parse floats, lean Rust tree            | 1.23× |
-| Parse text with escapes, lean Rust tree | 1.52× |
-| Parse and decode records                | 1.70× |
-| Encode records                          | 2.25× |
-| Encode floats                           | 3.59× |
-| Encode text with escapes                | 3.30× |
-| Encode a message, indented              | 1.29× |
+| Parse a message                         | 0.43x |
+| Parse floats                            | 0.95x |
+| Parse text with escapes                 | 0.80x |
+| Parse a message, lean Rust tree         | 0.85x |
+| Parse floats, lean Rust tree            |  1.3x |
+| Parse text with escapes, lean Rust tree |  1.6x |
+| Parse and decode records                |  2.1x |
+| Encode records                          |  3.0x |
+| Encode floats                           |  2.6x |
+| Encode text with escapes                |  3.1x |
+| Encode a message, indented              |  1.3x |
 
 The parsing rows compare with `serde_json::Value`, which copies each string
 and hashes each name. The lean tree does neither, as this library does not.
 [The benchmark](https://github.com/faun-lang/benchmarks/tree/main/libraries/json)
-has both programs. These figures need the compiler of
+has both programs. Rust is built with link-time optimization, since Faun
+optimizes a program and its libraries together. These figures need a compiler with
 [faun#835](https://github.com/faun-lang/faun/pull/835).
 
 ## How to add to your project
@@ -96,8 +97,7 @@ that `faun docs` writes to GitHub Pages.
 
 Versions follow semver as Faun reads it for 0.x: a breaking change bumps
 the minor version, anything else (a new function, a fix, a documentation
-change) the patch version. Agents tag patch releases themselves when a merge
-changes what users see; the minor version and 1.0 are the owner's decision.
+change) the patch version.
 
 ## Decisions
 
@@ -107,10 +107,9 @@ changes what users see; the minor version and 1.0 are the owner's decision.
   by its type through a `where` bound, as `inspect` is, so codecs compose
   and the library blesses no protocol.
 - **Text is named for what it is.** `encode` writes a tree as JSON
-  text, and an error's `message` describes it in words. Neither is
-  `inspect`, which writes a value as Faun source does, so a `Json` or an
-  error is not spliced into a string by itself: a splice names the text
-  it wants, `"${value.encode()}"` or `"${error.message()}"`.
+  text, and an error's `message` describes it in words. A splice such as
+  `"${value}"` uses `inspect`, which writes a value as Faun source does, so
+  that a failing `expect` can show it.
 - **A codec is checked by a round trip.** A codec names each wire key
   twice, once in each direction, and nothing checks that the two agree.
   An `expect` that encodes a value and decodes it again catches a key
@@ -129,8 +128,8 @@ changes what users see; the minor version and 1.0 are the owner's decision.
 - **An object is a list of its members.** It keeps their order and every
   name written twice, and most objects are small. To look up many names in
   a large one, decode it to a `Map` with `object_of`.
-- **A decode error says where it failed,** as a path of field names and
-  array indices.
+- **A decode error says where it failed and what was there,** as
+  "`events[1].x`: expected an integer from 0 to 65535, found 70000".
 - **The grammar is RFC 8259's exactly,** so `[1,]` and `01` are rejected.
   A parse error gives the line and column where parsing stopped.
 - **Integers keep every digit.** A number without a fraction or an
@@ -143,3 +142,7 @@ changes what users see; the minor version and 1.0 are the owner's decision.
   finite, which could not be written back.
 - **A float that is not finite is written `null`,** since it has no JSON
   spelling.
+
+## License
+
+[Zero-Clause BSD](LICENSE), as Faun is.

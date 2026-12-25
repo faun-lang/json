@@ -14,7 +14,7 @@ package {
 
 import json {
   Json, String,
-  ParseError, DecodeError, Decode, Decoded, Failed, Fields,
+  ParseError, DecodeError, Decode, Failed, Fields,
   InvalidValue
 }
 
@@ -53,7 +53,7 @@ Event : [Click(U16, U16), Scroll(Int), Quit].(
   from_json : Json -> Decode(Event)
   from_json(value) -> (
     fields = Fields.of(value)
-    fields.finish(fields.string("type").required().try_map(fields, body))
+    fields.finish(fields.string("type").required().try_map(|tag| body(tag, fields)))
   )
 
   body : (Str, Fields) -> Decode(Event)
@@ -62,7 +62,7 @@ Event : [Click(U16, U16), Scroll(Int), Quit].(
     y: fields.u16("y").required(),
   }.map(|{x, y}| Click(x, y))
   body("scroll", fields) -> fields.int("amount").required().map(Scroll)
-  body("quit", _) -> Decoded(Quit, [])
+  body("quit", _) -> Decode.of(Quit)
   body(other, _) -> Failed(InvalidValue("unknown event `${other}`"))
 
   to_json : Event -> Json
@@ -132,11 +132,11 @@ expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1}}") ==
 # A member nothing reads, and a member written twice, are rejected, and a
 # failure inside says where it is.
 expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"extra\":1}").map_error(message) ==
-  Error("unknown JSON field `extra`")
+  Error("unknown field `extra`")
 expect read_log("{\"owner\":{\"name\":\"A\",\"name\":\"B\",\"age\":1}}").map_error(message) ==
-  Error("at field `owner`: JSON field `name` appears more than once")
+  Error("`owner`: field `name` appears more than once")
 expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1},\"events\":[{\"type\":\"quit\"},{\"type\":\"click\",\"x\":70000,\"y\":9}]}").map_error(message) ==
-  Error("at field `events`: at array index 1: at field `x`: expected u16")
+  Error("`events[1].x`: expected an integer from 0 to 65535, found 70000")
 expect read_log("{\"owner\":{\"name\":\"A\",\"age\":1,}}").map_error(message) ==
   Error("unexpected JSON token at line 1, column 30")
 

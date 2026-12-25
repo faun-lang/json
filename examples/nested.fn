@@ -8,7 +8,7 @@ package {
   }
 }
 
-import json {Json, Decode, DecodeError, Expected, MissingField, MissingIndex}
+import json {Json, Decode, DecodeError, Unexpected, MissingField, MissingIndex}
 
 order_text : Str
 order_text = "{\"id\":7,\"customer\":{\"name\":\"Ada\",\"city\":\"Leeds\"},"
@@ -33,9 +33,9 @@ city(document) -> (
 )
 
 expect city(order) == Ok("Leeds")
-expect city(Json.Null) == Error(Expected("object"))
+expect city(Json.Null) == Error(Unexpected("an object", Json.Null))
 expect Json.decode_str("{\"customer\":{\"city\":3}}", |document| Decode.of_result(city(document))) ==
-  Error(Expected("string"))
+  Error(Unexpected("a string", Json.Int(3)))
 
 # `insert` and `remove` change an object. A nested one is read, changed and
 # put back.
