@@ -349,11 +349,15 @@ ParseError : {problem: Problem, line: Nat, column: Nat}.(
   # Describes the problem and where it is, as
   # `unexpected JSON token at line 1, column 10`.
   message : ParseError -> Str
-  message(ParseError({problem, line, column})) -> "${problem.message()} at line ${line}, column ${column}"
+  message(ParseError({problem, line, column})) ->
+    "${problem.message()} at line ${line}, column ${column}"
+  expect Json.from_str("[1, x]").map_error(.message()) ==
+    Error("unexpected JSON token at line 1, column 5")
 
   # Returns what stopped parsing.
   problem : ParseError -> Problem
   problem(error) -> error.problem
+  expect Json.from_str("[1 2]").map_error(.problem()) == Error(ExpectedCommaOrEnd)
 
   # Returns the line parsing stopped at, counted from one.
   line : ParseError -> Nat
@@ -362,6 +366,8 @@ ParseError : {problem: Problem, line: Nat, column: Nat}.(
   # Returns the column parsing stopped at, in characters counted from one.
   column : ParseError -> Nat
   column(error) -> error.column
+  expect Json.from_str("[1,\n 2,]").map_error(|error| (error.line(), error.column())) ==
+    Error((2, 4))
 
   # Returns whether two parse errors are the same problem at the same place.
   equals : (ParseError, ParseError) -> Bool
@@ -459,6 +465,7 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   sequence(_, Failed(error), _) -> Failed(error)
   sequence(Decoded(x, used_x), Decoded(y, used_y), combine) ->
     Decoded(combine(x, y), used_x.concat(used_y))
+  expect Decode.sequence.{x: Int(1).nat(), y: Int(2).nat()}.result() == Ok({x: 1, y: 2})
 
   # Applies a function to a decoded value, keeping a failure as it is.
   map : (Decode(a), a -> b) -> Decode(b)
@@ -492,6 +499,10 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
     Failed(error) then Failed(error)
     Decoded(found, others) then Decoded(found, used.concat(others))
   )
+  expect String("7")
+    .string()
+    .try_map(|text| Decode.of_result(Nat.from_str(text).set_error(InvalidValue("not a number"))))
+    .result() == Ok(7)
 )
 
 # A member read by name: absent, decoded or rejected. `required`, `default`
@@ -540,6 +551,14 @@ Fields : Result(List((Str, Json)), DecodeError).(
   finish : (Fields, Decode(a)) -> Decode(a)
   finish(Fields(Ok(members)), decoded) -> finish_object(members, decoded)
   finish(Fields(Error(error)), _) -> Decode.Failed(error)
+  expect (
+    fields = Fields.of(Object([("port", Int(80))]))
+    fields.finish(fields.nat("port").required()).result() == Ok(80)
+  )
+  expect (
+    fields = Fields.of(Object([("port", Int(80)), ("hots", String("a"))]))
+    fields.finish(fields.nat("port").required()).result() == Error(UnknownField("hots"))
+  )
 
   # Returns the decode, letting members nothing read pass, for input that may
   # grow.
@@ -549,6 +568,10 @@ Fields : Result(List((Str, Json)), DecodeError).(
   finish_loose : (Fields, Decode(a)) -> Decode(a)
   finish_loose(Fields(Ok(_)), decoded) -> decoded.map(|value| value)
   finish_loose(Fields(Error(error)), _) -> Decode.Failed(error)
+  expect (
+    fields = Fields.of(Object([("port", Int(80)), ("hots", String("a"))]))
+    fields.finish_loose(fields.nat("port").required()).result() == Ok(80)
+  )
 
   # Looks up a member by name and decodes its value by a decoder.
   #
@@ -560,7 +583,17 @@ Fields : Result(List((Str, Json)), DecodeError).(
   # Looks up a member by name and decodes it by its type's own `from_json`.
   #
   # The type the member is read into chooses the decoder, so codecs compose
-  # without naming each other.
+  # without naming each other. Here `owner` is read by `User.from_json`:
+  #
+  # ```faun
+  # Log : {owner: User}.(
+  #   from_json : Json -> Decode(Log)
+  #   from_json(value) -> (
+  #     fields = Fields.of(value)
+  #     fields.finish(Decode.sequence.{owner: fields.decode("owner").required()}).map(Log)
+  #   )
+  # )
+  # ```
   decode : (Fields, Str) -> Field(a) where a.from_json : Json -> Decode(a)
   decode(fields, name) -> field(fields, name, |value| a.from_json(value))
 
