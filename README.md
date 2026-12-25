@@ -36,8 +36,8 @@ expect Json.decode_str("{\"x\":1}", Point.from_json).map_error(.message()) ==
 ```
 
 A document can also be read without a type for it. `get`, `at` and a leaf
-decoder fail with the same `DecodeError`, so a path chains, and a parse
-error says where it stopped:
+decoder fail with the same `DecodeError`, so a path chains, and a parse error
+gives the line and column:
 
 ```ruby
 document : Json
@@ -101,47 +101,51 @@ change) the patch version.
 
 ## Decisions
 
-- **Nothing is derived.** A codec is written out, one line for each
-  member. It states every wire name, default and kind, so renaming a
-  field in Faun does not change the format. A type's own decoder is found
-  by its type through a `where` bound, as `inspect` is, so codecs compose
-  and the library blesses no protocol.
-- **Text is named for what it is.** `encode` writes a tree as JSON
-  text, and an error's `message` describes it in words. A splice such as
-  `"${value}"` uses `inspect`, which writes a value as Faun source does, so
-  that a failing `expect` can show it.
-- **A codec is checked by a round trip.** A codec names each wire key
-  twice, once in each direction, and nothing checks that the two agree.
-  An `expect` that encodes a value and decodes it again catches a key
-  misspelled in one direction.
-- **An object's fields are bound once, and decoders are called, not
-  stored.** A Faun function is passed and called but never kept in a
-  value, so decoders are not values to combine as Elm's are. Each read
-  scans the members for its name and returns at once. The names that were
-  read travel with the result, which is how the strict finish knows which
-  members nothing read.
-- **Each member says what its absence means:** an error, a default, or an
-  explicit missing value.
-- **Unknown and repeated members are errors by default.** A loose finish
-  accepts them and reads the last of a name written twice, as `get` and
-  most other parsers do.
-- **An object is a list of its members.** It keeps their order and every
-  name written twice, and most objects are small. To look up many names in
-  a large one, decode it to a `Map` with `object_of`.
-- **A decode error says where it failed and what was there,** as
-  "`events[1].x`: expected an integer from 0 to 65535, found 70000".
-- **The grammar is RFC 8259's exactly,** so `[1,]` and `01` are rejected.
-  A parse error gives the line and column where parsing stopped.
-- **Integers keep every digit.** A number without a fraction or an
-  exponent is an `Int`, which is arbitrary precision. An identifier
-  larger than 2^53 survives a round trip, where JavaScript and many
-  libraries round it. A number with a fraction or an exponent is the
-  nearest `F64`.
-- **A document cannot stop the program.** Nested arrays and objects use the
-  stack, so more than 512 levels are an error. So is a float too big to be
-  finite, which could not be written back.
-- **A float that is not finite is written `null`,** since it has no JSON
-  spelling.
+You write each codec yourself, with one line for each member. The line gives the
+member's name in the JSON, its default and its kind, so renaming a field in Faun
+doesn't change the format. The library finds a type's decoder through a `where`
+bound, in the same way as `inspect`, so you can use one codec inside another.
+
+`encode` writes a tree as JSON text, and an error's `message` describes it in
+words. `"${value}"` uses `inspect`, which writes the value as Faun source, so
+that a failing `expect` can show it.
+
+A codec has each name twice, once for reading and once for writing, and the
+compiler can't check that they match. Write an `expect` that encodes a value and
+decodes it again, to catch a name that is misspelled in one of them.
+
+Elm has decoder values that you combine. Faun can't store functions, so here you
+call decoders directly. Each read looks through the object's members for its
+name. The result records which members you have read, so `finish` can tell which
+were left.
+
+For each member, you choose what happens if it's missing: an error, a default,
+or an explicit missing value.
+
+Unknown and repeated members are errors by default. `finish_loose` accepts them,
+and takes the last value of a repeated name, as `get` and most other parsers do.
+
+An object is a list of its members, in order, including any repeated names. Most
+objects are small, so searching the list is fine. To look up many names in a
+large object, decode it to a `Map` with `object_of`.
+
+A decode error gives the path to the value, what was expected and what was
+found, as in "`events[1].x`: expected an integer from 0 to 65535, found 70000".
+
+The parser accepts exactly the grammar in RFC 8259, so `[1,]` and `01` are
+rejected. A parse error gives the line and column where parsing stopped.
+
+A number without a fraction or an exponent is an `Int`, which can be any size.
+An identifier above 2^53 comes back unchanged, while JavaScript and many
+libraries round it. A number with a fraction or an exponent becomes the nearest
+`F64`.
+
+Nested arrays and objects use the stack. A document with more than 512 levels is
+an error, so that it can't overflow the stack and stop your program. A float too
+large to be finite is also an error, because it couldn't be written back.
+
+A float that isn't finite is written as `null`, because JSON has no way to write
+it.
 
 ## License
 
