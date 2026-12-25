@@ -51,11 +51,11 @@ expect parse_point("{\"x\":1,\"y\":2}") == Ok(Point({x: 1, y: 2, label: ""}))
 
 # A missing member, a wrong kind, an unknown member and bad JSON are each
 # reported.
-expect parse_point("{\"x\":1}").map_error(.message()) == Error("missing JSON field `y`")
+expect parse_point("{\"x\":1}").map_error(.message()) == Error("missing field `y`")
 expect parse_point("{\"x\":1,\"y\":\"2\"}").map_error(.message()) ==
-  Error("at field `y`: expected integer")
+  Error("`y`: expected an integer, found a string")
 expect parse_point("{\"x\":1,\"y\":2,\"z\":3}").map_error(.message()) ==
-  Error("unknown JSON field `z`")
+  Error("unknown field `z`")
 expect parse_point("{\"x\":1,").map_error(.message()) ==
   Error("unexpected end of JSON input at line 1, column 8")
 

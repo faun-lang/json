@@ -32,7 +32,7 @@ Point : {x: Int, y: Int}.(
 expect Point({x: 1, y: -2}).to_json().encode() == "{\"x\":1,\"y\":-2}"
 expect Json.decode_str("{\"x\":1,\"y\":-2}", Point.from_json) == Ok(Point({x: 1, y: -2}))
 expect Json.decode_str("{\"x\":1}", Point.from_json).map_error(.message()) ==
-  Error("missing JSON field `y`")
+  Error("missing field `y`")
 ```
 
 A document can also be read without a type for it. `get`, `at` and a leaf
@@ -46,7 +46,7 @@ document = Json.from_str("{\"user\":{\"tags\":[\"a\",\"b\"]}}").ok_or(Json.Null)
 expect document.get("user").try_map(.get("tags")).try_map(.at(1)).try_map(.string().result()) ==
   Ok("b")
 expect document.get("user").try_map(.get("name")).map_error(.message()) ==
-  Error("missing JSON field `name`")
+  Error("missing field `name`")
 expect Json.decode_str("[1,]", Json.nat).map_error(.message()) ==
   Error("unexpected JSON token at line 1, column 4")
 ```
@@ -128,8 +128,8 @@ changes what users see; the minor version and 1.0 are the owner's decision.
 - **An object is a list of its members.** It keeps their order and every
   name written twice, and most objects are small. To look up many names in
   a large one, decode it to a `Map` with `object_of`.
-- **A decode error says where it failed,** as a path of field names and
-  array indices.
+- **A decode error says where it failed and what was there,** as
+  "`events[1].x`: expected an integer from 0 to 65535, found 70000".
 - **The grammar is RFC 8259's exactly,** so `[1,]` and `01` are rejected.
   A parse error gives the line and column where parsing stopped.
 - **Integers keep every digit.** A number without a fraction or an
