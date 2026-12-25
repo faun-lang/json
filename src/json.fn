@@ -4,14 +4,12 @@
 # Parsing is exact. An integer is an `Int` of any size; a number with a
 # fraction or an exponent is the nearest `F64`; a string's escapes,
 # surrogate pairs included, decode to UTF-8; and an error says the line and
-# column it stopped at.
+# column where parsing stopped.
 #
-# Decoding and encoding are written out, one line a member. A type's
-# `from_json` reads its members by name through `Fields`, each required, with
-# a default, or optional, and rejects members it did not read; its `to_json`
-# is an object built from a list of pairs. Nothing is derived. A type with
-# its own `from_json` is found by `fields.decode(name)` wherever a member of
-# that type is read, so codecs compose without naming each other.
+# Nothing is derived. A type's `from_json` reads its members by name through
+# `Fields`, each required, with a default, or optional, and rejects members
+# it did not read. Its `to_json` builds an object from a list of pairs.
+# `fields.decode(name)` finds the `from_json` of the type it reads.
 
 package {}
 
@@ -19,10 +17,12 @@ export {
   Json.*, ParseError, Problem.*, DecodeError.*, Decode.*, Field, Fields
 }
 
-# The shapes of RFC 8259. A number is an `Int` where it has neither a
-# fraction nor an exponent, so integers keep every digit, and a `Float`
-# where it has either. A capitalised word means whatever its position's
-# namespace says, so `Bool` the constructor and `Bool` the type never collide.
+# A JSON value, as RFC 8259 defines one.
+#
+# A number is a `Float` when it has a fraction or an exponent and an `Int`
+# otherwise. An object is a list of its members in the order written, names
+# written twice included. To look up many names in a large object, decode it
+# to a `Map` with `object_of`.
 Json : [
   Null,
   Bool(Bool),
@@ -94,6 +94,8 @@ Json : [
   # level. An empty array or object stays `[]` or `{}`. See also `encode`.
   pretty : Json -> Str
   pretty(value) -> write_indented("", value, "\n")
+  expect Object([("a", Array([Int(1)])), ("b", Array([]))]).pretty() ==
+    "{\n  \"a\": [\n    1\n  ],\n  \"b\": []\n}"
 
   # Reading a tree without decoding it --------------------------------------
 
@@ -110,9 +112,9 @@ Json : [
   get(Object([]), name) -> Error(MissingField(name))
   get(_, _) -> Error(Expected("object"))
   expect Object([("a", Int(1))]).get("a") == Ok(Int(1))
+  expect Object([("a", Int(1)), ("a", Int(2))]).get("a") == Ok(Int(2))
   expect Object([("a", Int(1))]).get("b") == Error(MissingField("b"))
   expect Int(1).get("a") == Error(Expected("object"))
-  expect Object([("a", Int(1)), ("a", Int(2))]).get("a") == Ok(Int(2))
   expect Object([("a", Object([("b", Int(2))]))]).get("a").try_map(.get("b")).try_map(.int().result()) ==
     Ok(2)
 
@@ -167,6 +169,7 @@ Json : [
   boolean : Json -> Decode(Bool)
   boolean(Bool(found)) -> Decoded(found, [])
   boolean(_) -> Decode.Failed(Expected("boolean"))
+  expect Bool(True).boolean().result() == Ok(True)
 
   # Decodes an integer, or fails with `Expected("integer")`.
   #
@@ -174,6 +177,8 @@ Json : [
   int : Json -> Decode(Int)
   int(Int(n)) -> Decoded(n, [])
   int(_) -> Decode.Failed(Expected("integer"))
+  expect Int(-3).int().result() == Ok(-3)
+  expect Float(1.0).int().result() == Error(Expected("integer"))
 
   # Decodes an integer that is not negative, or fails with
   # `Expected("natural number")`.
@@ -236,6 +241,7 @@ Json : [
   string_as : (Json, Str -> Result(a, DecodeError)) -> Decode(a)
   string_as(String(text), convert) -> Decode.of_result(convert(text))
   string_as(_, _) -> Decode.Failed(Expected("string"))
+  expect String("7").string_as(|text| Nat.from_str(text).set_error(Expected("digits"))).result() == Ok(7)
 
   # Decodes an array, each element by a decoder, or fails with
   # `Expected("array")`.
@@ -255,6 +261,9 @@ Json : [
   object_of : (Json, Json -> Decode(a)) -> Decode(Map(Str, a))
   object_of(Object(members), decode) -> decode_members(members, decode, Map.empty)
   object_of(_, _) -> Decode.Failed(Expected("object"))
+  expect Object([("a", Int(1))]).object_of(Json.nat).result() == Ok(Map.of_list([("a", 1)]))
+  expect Object([("a", Int(1)), ("a", Int(2))]).object_of(Json.nat).result() ==
+    Error(DuplicateField("a"))
 
   # Decodes a value by a decoder, or returns `Error(Missing)` for `null`.
   #
@@ -327,17 +336,18 @@ Json : [
   # Encodes a map as an object, each value by an encoder, in the map's order.
   of_map : (Map(Str, a), a -> Json) -> Json
   of_map(entries, encode) -> Object(entries.to_list().map(|(name, value)| (name, encode(value))))
+  expect Json.of_map(Map.of_list([("a", 1)]), Json.of_nat).encode() == "{\"a\":1}"
 
   # Returns an object of the given members, in the order given.
   object : List((Str, Json)) -> Json
   object(members) -> Object(members)
+  expect Json.object([("a", Json.of_nat(1)), ("b", Json.of_bool(True))]).encode() == "{\"a\":1,\"b\":true}"
 
   # Returns whether two trees are equal, member order included.
   equals : (Json, Json) -> Bool
 )
 
-# Why parsing stopped, and where: the line and the column, counted in
-# characters from one.
+# Why parsing stopped, and the line and column where it did.
 ParseError : {problem: Problem, line: Nat, column: Nat}.(
   # Describes the problem and where it is, as
   # `unexpected JSON token at line 1, column 10`.
@@ -423,9 +433,10 @@ DecodeError : [
   equals : (DecodeError, DecodeError) -> Bool
 )
 
-# A decode carries the places, in their object, of the members it read, so
-# `Fields.finish` can reject a member no field read, or one read twice, in
-# one pass over the object.
+# A decoded value or the reason decoding failed.
+#
+# It also carries which members of an object it read, so `Fields.finish` can
+# reject a member no field read, or one read twice.
 Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   # Combines two decodes into one, or fails with the first one's error.
   #
@@ -441,14 +452,15 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   map : (Decode(a), a -> b) -> Decode(b)
   map(Failed(error), _) -> Failed(error)
   map(Decoded(value, claims), convert) -> Decoded(convert(value), claims)
+  expect Int(3).nat().map(|n| n + 1).result() == Ok(4)
 
   # Returns the decoded value, or the `DecodeError` of a failure.
   result : Decode(a) -> Result(a, DecodeError)
   result(Failed(error)) -> Error(error)
   result(Decoded(value, _)) -> Ok(value)
 
-  # Turns a result into a decode, so a path read with `get` and `at` can stand
-  # where a decoder is wanted, as inside `array`.
+  # Returns the result as a decode, so a path read with `get` and `at` can be
+  # used where a decoder is needed, as inside `array`.
   of_result : Result(a, DecodeError) -> Decode(a)
   of_result(Ok(value)) -> Decoded(value, [])
   of_result(Error(error)) -> Failed(error)
@@ -457,7 +469,7 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
     .array(|item| Decode.of_result(item.get("n").try_map(.nat().result())))
     .result() == Ok([4])
 
-  # Chooses the next decode by what an earlier one found, as a tagged union
+  # Chooses the next decode by the value of an earlier one, as a tagged union
   # reads its tag and then its fields.
   #
   # The context, usually the fields, is passed to the function with the value.
@@ -468,31 +480,34 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   try_map(Decoded(value, used), context, choose) -> claimed(choose(value, context), used)
 )
 
-# One member looked for: absent, found and decoded, or found and rejected.
-# `required`, `default` and `optional` say what an absent one means.
+# A member read by name: absent, decoded or rejected. `required`, `default`
+# and `optional` say what an absent one means.
 Field(a) : [Absent(Str), Value(Nat, a), Failed(DecodeError)].(
   # Returns the member's decode, or fails with `MissingField` when it is absent.
   required : Field(a) -> Decode(a)
   required(Absent(name)) -> Decode.Failed(MissingField(name))
   required(Value(place, value)) -> Decoded(value, [place])
   required(Failed(error)) -> Decode.Failed(error)
+  expect Fields.of(Object([("a", Int(1))])).nat("a").required().result() == Ok(1)
+  expect Fields.of(Object([])).nat("a").required().result() == Error(MissingField("a"))
 
   # Returns the member's decode, or the default when it is absent.
   default : (Field(a), a) -> Decode(a)
   default(Absent(_), fallback) -> Decoded(fallback, [])
   default(Value(place, value), _) -> Decoded(value, [place])
   default(Failed(error), _) -> Decode.Failed(error)
+  expect Fields.of(Object([])).nat("a").default(0).result() == Ok(0)
 
   # Returns the member's decode as `Ok`, or `Error(Missing)` when it is absent.
   optional : Field(a) -> Decode(Result(a, [Missing]))
   optional(Absent(_)) -> Decoded(Error(Missing), [])
   optional(Value(place, value)) -> Decoded(Ok(value), [place])
   optional(Failed(error)) -> Decode.Failed(error)
+  expect Fields.of(Object([("a", Int(1))])).nat("a").optional().result() == Ok(Ok(1))
+  expect Fields.of(Object([])).nat("a").optional().result() == Ok(Error(Missing))
 )
 
-# An object's members, bound once with `Fields.of` and read by name. A value
-# that is not an object binds too, and every read of it fails, so a decoder
-# is written the same whatever it is passed.
+# An object's members, to be read by name.
 Fields : Result(List((Str, Json)), DecodeError).(
   # Binds an object's members to be read by name.
   #
@@ -844,7 +859,6 @@ located(input, problem, rest) -> (
 fitted : (Result(a, [TooBig]), Str) -> Decode(a)
 fitted(Ok(value), _) -> Decoded(value, [])
 fitted(Error(TooBig), kind) -> Decode.Failed(Expected(kind))
-
 
 # The second stage of `try_map`, holding the first stage's claims.
 claimed : (Decode(b), List(Nat)) -> Decode(b)
