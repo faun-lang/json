@@ -53,7 +53,7 @@ Event : [Click(U16, U16), Scroll(Int), Quit].(
   from_json : Json -> Decode(Event)
   from_json(value) -> (
     fields = Fields.of(value)
-    fields.finish(fields.string("type").required().try_map(fields, body))
+    fields.finish(fields.string("type").required().try_map(|tag| body(tag, fields)))
   )
 
   body : (Str, Fields) -> Decode(Event)

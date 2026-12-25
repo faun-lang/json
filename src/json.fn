@@ -476,15 +476,17 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
     .array(|item| Decode.of_result(item.get("n").try_map(.nat().result())))
     .result() == Ok([4])
 
-  # Chooses the next decode by the value of an earlier one, as a tagged union
-  # reads its tag and then its fields.
+  # Continues with a decode chosen by the decoded value.
   #
-  # The context, usually the fields, is passed to the function with the value.
-  # The members both decodes read are kept together, as `sequence` keeps them,
-  # so `Fields.finish` still sees every one.
-  try_map : (Decode(a), c, (a, c) -> Decode(b)) -> Decode(b)
-  try_map(Failed(error), _, _) -> Failed(error)
-  try_map(Decoded(value, used), context, choose) -> claimed(choose(value, context), used)
+  # Use it to check a value, or to read a tag that says which members to
+  # expect. The members both decodes read are kept together, as `sequence`
+  # keeps them, so `Fields.finish` still sees every one.
+  try_map : (Decode(a), a -> Decode(b)) -> Decode(b)
+  try_map(Failed(error), _) -> Failed(error)
+  try_map(Decoded(value, used), next) -> next(value) is (
+    Failed(error) then Failed(error)
+    Decoded(found, others) then Decoded(found, used.concat(others))
+  )
 )
 
 # A member read by name: absent, decoded or rejected. `required`, `default`
@@ -915,11 +917,6 @@ expect AtField("a b", AtField("", MissingField("c.d"))).message() ==
   "`\"a b\".\"\"`: missing field `\"c.d\"`"
 expect AtIndex(0, Unexpected("an integer", Float(1.5))).message() ==
   "`[0]`: expected an integer, found 1.5"
-
-# The second stage of `try_map`, holding the first stage's claims.
-claimed : (Decode(b), List(Nat)) -> Decode(b)
-claimed(Decode.Failed(error), _) -> Decode.Failed(error)
-claimed(Decoded(value, used_b), used_a) -> Decoded(value, used_a.concat(used_b))
 
 # The last member named `wanted`, by `decode`.
 scan_field : (List((Str, Json)), Str, Json -> Decode(a)) -> Field(a)
