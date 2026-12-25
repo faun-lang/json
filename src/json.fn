@@ -70,20 +70,7 @@ Json : [
   # same number. One that is not finite has no JSON spelling and is written
   # `null`. See also `pretty`.
   encode : Json -> Str
-  encode(Null) -> "null"
-  encode(Bool(False)) -> "false"
-  encode(Bool(True)) -> "true"
-  encode(Int(n)) -> "${n}"
-  encode(Float(x)) -> if x.is_finite() then "${x}" else "null"
-  encode(String(text)) -> render_string(text)
-  encode(Array(values)) -> (
-    elements = values.map(.encode()).join(",")
-    "[${elements}]"
-  )
-  encode(Object(members)) -> (
-    rendered = members.map(render_member).join(",")
-    "{${rendered}}"
-  )
+  encode(value) -> write("", value)
   expect Object([("n", Int(2)), ("ok", Bool(True))]).encode() == "{\"n\":2,\"ok\":true}"
 
   # Renders the tree as indented JSON text, for people to read.
@@ -91,7 +78,7 @@ Json : [
   # Each element and member is on a line of its own, indented two spaces a
   # level. An empty array or object stays `[]` or `{}`. See also `encode`.
   pretty : Json -> Str
-  pretty(value) -> indented(value, "")
+  pretty(value) -> write_indented("", value, "\n")
 
   # Reading a tree without decoding it --------------------------------------
 
@@ -617,7 +604,7 @@ is_blank(bytes) -> skip_space(bytes).is_empty()
 # taken without copying; otherwise it is read a byte at a time.
 parse_text : List(U8) -> Result((Str, List(U8)), Stop)
 parse_text(bytes) -> (
-  rest = bytes.drop_while(plain)
+  rest = bytes.drop_while(is_plain)
   stretch = bytes.keep(bytes.size() - rest.size())
   rest is (
     ['"', *after] then string_done(Str.from_utf8(stretch), after)
@@ -626,8 +613,8 @@ parse_text(bytes) -> (
 )
 
 # A byte that stands for itself in a string.
-plain : U8 -> Bool
-plain(b) -> b != '"' & b != '\\' & b >= 32
+is_plain : U8 -> Bool
+is_plain(b) -> b != '"' & b != '\\' & b >= 32
 
 # A string's bytes after its opening quote, `acc` holding those read so far
 # backwards.
@@ -838,13 +825,61 @@ member_decoded(Decoded(found, _), name, rest, decode, map) ->
 
 # Rendering ----------------------------------------------------------------
 
-# A string in quotes, escaped where it must be. Most need no escape, and are
-# quoted as they are.
-render_string : Str -> Str
-render_string(text) if text.to_utf8().all(plain) then "\"${text}\""
-render_string(text) -> (
-  escaped = Str.from_utf8(text.to_utf8().flat_map(escape_byte)).ok_or("")
-  "\"${escaped}\""
+# `text`, then the value as `encode` writes it.
+write : (Str, Json) -> Str
+write(text, Null) -> text.concat("null")
+write(text, Bool(False)) -> text.concat("false")
+write(text, Bool(True)) -> text.concat("true")
+write(text, Int(n)) -> text.concat(n.inspect())
+write(text, Float(x)) -> text.concat(if x.is_finite() then x.inspect() else "null")
+write(text, String(string)) -> write_string(text, string)
+write(text, Array(values)) -> write_separated(text.concat("["), values, ",", write).concat("]")
+write(text, Object(members)) -> write_separated(
+  text.concat("{"),
+  members,
+  ",",
+  |written, (name, value)| write(write_string(written, name).concat(":"), value),
+).concat("}")
+
+# `text`, then the value as `pretty` writes it. `line` is a line feed and the
+# indent of the line the value starts on.
+write_indented : (Str, Json, Str) -> Str
+write_indented(text, Array([first, *rest]), line) -> (
+  inner = line.concat("  ")
+  write_separated(
+    text.concat("[").concat(inner),
+    [first, *rest],
+    ",".concat(inner),
+    |written, value| write_indented(written, value, inner),
+  ).concat(line).concat("]")
+)
+write_indented(text, Object([first, *rest]), line) -> (
+  inner = line.concat("  ")
+  write_separated(
+    text.concat("{").concat(inner),
+    [first, *rest],
+    ",".concat(inner),
+    |written, (name, value)| write_indented(write_string(written, name).concat(": "), value, inner),
+  ).concat(line).concat("}")
+)
+write_indented(text, value, _) -> write(text, value)
+
+# `text`, then each item as `write_item` writes it, with the separator
+# between adjacent ones.
+write_separated : (Str, List(a), Str, (Str, a) -> Str) -> Str
+write_separated(text, [], _, _) -> text
+write_separated(text, [first, *rest], separator, write_item) -> rest.fold(
+  write_item(text, first),
+  |written, item| write_item(written.concat(separator), item),
+)
+
+# `text`, then the string in quotes, escaped where it must be.
+write_string : (Str, Str) -> Str
+write_string(text, string) if string.to_utf8().all(is_plain) then
+  text.concat("\"").concat(string).concat("\"")
+write_string(text, string) -> (
+  escaped = Str.from_utf8(string.to_utf8().flat_map(escape_byte)).ok_or("")
+  text.concat("\"").concat(escaped).concat("\"")
 )
 
 # The escapes `parse_string` reads, the other way. Backspace and form feed
@@ -862,25 +897,6 @@ escape_byte(other) -> [other]
 
 hex_upper : U8 -> U8
 hex_upper(v) -> if v < 10 then '0' + v else 'A' + v - 10
-
-render_member : ((Str, Json)) -> Str
-render_member((name, value)) -> "${render_string(name)}:${value.encode()}"
-
-# `value` as `pretty` writes it, at a level indented by `indent`.
-indented : (Json, Str) -> Str
-indented(Array([]), _) -> "[]"
-indented(Array(values), indent) -> (
-  inner = "${indent}  "
-  lines = values.map(|value| "${inner}${indented(value, inner)}").join(",\n")
-  "[\n${lines}\n${indent}]"
-)
-indented(Object([]), _) -> "{}"
-indented(Object(members), indent) -> (
-  inner = "${indent}  "
-  lines = members.map(|(name, value)| "${inner}${render_string(name)}: ${indented(value, inner)}").join(",\n")
-  "{\n${lines}\n${indent}}"
-)
-indented(value, _) -> value.encode()
 
 # Expectations -------------------------------------------------------------
 
