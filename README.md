@@ -65,22 +65,23 @@ faster.
 
 | Work                                    | Time  |
 | --------------------------------------- | ----: |
-| Parse a message                         | 0.41x |
-| Parse floats                            | 0.96x |
-| Parse text with escapes                 | 0.76x |
-| Parse a message, lean Rust tree         | 0.80x |
-| Parse floats, lean Rust tree            | 1.23x |
-| Parse text with escapes, lean Rust tree | 1.52x |
-| Parse and decode records                | 1.70x |
-| Encode records                          | 2.25x |
-| Encode floats                           | 3.59x |
-| Encode text with escapes                | 3.30x |
-| Encode a message, indented              | 1.29x |
+| Parse a message                         | 0.43x |
+| Parse floats                            | 0.95x |
+| Parse text with escapes                 | 0.80x |
+| Parse a message, lean Rust tree         | 0.85x |
+| Parse floats, lean Rust tree            |  1.3x |
+| Parse text with escapes, lean Rust tree |  1.6x |
+| Parse and decode records                |  2.1x |
+| Encode records                          |  3.0x |
+| Encode floats                           |  2.6x |
+| Encode text with escapes                |  3.1x |
+| Encode a message, indented              |  1.3x |
 
 The parsing rows compare with `serde_json::Value`, which copies each string
 and hashes each name. The lean tree does neither, as this library does not.
 [The benchmark](https://github.com/faun-lang/benchmarks/tree/main/libraries/json)
-has both programs. These figures need a compiler with
+has both programs. Rust is built with link-time optimization, since Faun
+optimizes a program and its libraries together. These figures need a compiler with
 [faun#835](https://github.com/faun-lang/faun/pull/835).
 
 ## How to add to your project
