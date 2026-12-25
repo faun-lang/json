@@ -29,7 +29,7 @@ User : {
       age: fields.nat("age").required(),
       balance: fields.int("balance").default(0),
       active: fields.boolean("active").default(False),
-      scores: fields.list("scores", Json.nat).default([]),
+      scores: fields.array("scores", Json.nat).default([]),
     }).map(User)
   )
 
@@ -83,7 +83,7 @@ Log : {owner: User, events: List(Event)}.(
     fields = Fields.of(value)
     fields.finish(Decode.sequence.{
       owner: fields.decode("owner").required(),
-      events: fields.list("events", Event.from_json).default([]),
+      events: fields.array("events", Event.from_json).default([]),
     }).map(Log)
   )
 

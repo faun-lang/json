@@ -469,7 +469,7 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
 )
 
 # One member looked for: absent, found and decoded, or found and rejected.
-# `required`, `default` and `opt` say what an absent one means.
+# `required`, `default` and `optional` say what an absent one means.
 Field(a) : [Absent(Str), Value(Nat, a), Failed(DecodeError)].(
   # Returns the member's decode, or fails with `MissingField` when it is absent.
   required : Field(a) -> Decode(a)
@@ -484,10 +484,10 @@ Field(a) : [Absent(Str), Value(Nat, a), Failed(DecodeError)].(
   default(Failed(error), _) -> Decode.Failed(error)
 
   # Returns the member's decode as `Ok`, or `Error(Missing)` when it is absent.
-  opt : Field(a) -> Decode(Result(a, [Missing]))
-  opt(Absent(_)) -> Decoded(Error(Missing), [])
-  opt(Value(place, value)) -> Decoded(Ok(value), [place])
-  opt(Failed(error)) -> Decode.Failed(error)
+  optional : Field(a) -> Decode(Result(a, [Missing]))
+  optional(Absent(_)) -> Decoded(Error(Missing), [])
+  optional(Value(place, value)) -> Decoded(Ok(value), [place])
+  optional(Failed(error)) -> Decode.Failed(error)
 )
 
 # An object's members, bound once with `Fields.of` and read by name. A value
@@ -536,8 +536,8 @@ Fields : Result(List((Str, Json)), DecodeError).(
 
   # Looks up a member by name and decodes it as an array, each element by a
   # decoder.
-  list : (Fields, Str, Json -> Decode(a)) -> Field(List(a))
-  list(fields, name, decode) -> field(fields, name, .array(decode))
+  array : (Fields, Str, Json -> Decode(a)) -> Field(List(a))
+  array(fields, name, decode) -> field(fields, name, .array(decode))
 
   # Looks up a member by name and decodes it as a string.
   string : (Fields, Str) -> Field(Str)
