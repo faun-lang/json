@@ -107,10 +107,9 @@ changes what users see; the minor version and 1.0 are the owner's decision.
   by its type through a `where` bound, as `inspect` is, so codecs compose
   and the library blesses no protocol.
 - **Text is named for what it is.** `encode` writes a tree as JSON
-  text, and an error's `message` describes it in words. Neither is
-  `inspect`, which writes a value as Faun source does, so a `Json` or an
-  error is not spliced into a string by itself: a splice names the text
-  it wants, `"${value.encode()}"` or `"${error.message()}"`.
+  text, and an error's `message` describes it in words. A splice such as
+  `"${value}"` uses `inspect`, which writes a value as Faun source does, so
+  that a failing `expect` can show it.
 - **A codec is checked by a round trip.** A codec names each wire key
   twice, once in each direction, and nothing checks that the two agree.
   An `expect` that encodes a value and decodes it again catches a key

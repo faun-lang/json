@@ -345,6 +345,10 @@ Json : [
 
   # Returns whether two trees are equal, member order included.
   equals : (Json, Json) -> Bool
+
+  # Writes the tree as Faun source does. `encode` writes it as JSON.
+  inspect : Json -> Str
+  expect Array([Int(1), Null]).inspect() == "Array([Int(1), Null])"
 )
 
 # Why parsing stopped, and the line and column where it did.
@@ -368,6 +372,9 @@ ParseError : {problem: Problem, line: Nat, column: Nat}.(
 
   # Returns whether two parse errors are the same problem at the same place.
   equals : (ParseError, ParseError) -> Bool
+
+  # Writes the error as Faun source does. `message` describes it in words.
+  inspect : ParseError -> Str
 )
 
 # What stopped parsing.
@@ -400,6 +407,9 @@ Problem : [
 
   # Returns whether two problems are the same.
   equals : (Problem, Problem) -> Bool
+
+  # Writes the problem as Faun source does. `message` describes it in words.
+  inspect : Problem -> Str
 )
 
 # Why decoding failed. `AtField` and `AtIndex` wrap an error with where it
@@ -431,6 +441,9 @@ DecodeError : [
 
   # Returns whether two decode errors are the same.
   equals : (DecodeError, DecodeError) -> Bool
+
+  # Writes the error as Faun source does. `message` describes it in words.
+  inspect : DecodeError -> Str
 )
 
 # A decoded value or the reason decoding failed.
