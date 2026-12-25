@@ -57,6 +57,32 @@ values and changes an object, and [`examples/basic.fn`](examples/basic.fn)
 shows a tagged union, a record holding other codecs, maps and `null`. The
 [documentation](https://faun-lang.github.io/json/) lists the API.
 
+## Speed
+
+Each figure is how long this library takes, as a multiple of the time
+[serde_json](https://docs.rs/serde_json) takes for the same work. Below 1 is
+faster.
+
+| Work                                    | Time  |
+| --------------------------------------- | ----: |
+| Parse a message                         | 0.41× |
+| Parse floats                            | 0.96× |
+| Parse text with escapes                 | 0.76× |
+| Parse a message, lean Rust tree         | 0.80× |
+| Parse floats, lean Rust tree            | 1.23× |
+| Parse text with escapes, lean Rust tree | 1.52× |
+| Parse and decode records                | 1.70× |
+| Encode records                          | 2.25× |
+| Encode floats                           | 3.59× |
+| Encode text with escapes                | 3.30× |
+| Encode a message, indented              | 1.29× |
+
+The parsing rows compare with `serde_json::Value`, which copies each string
+and hashes each name. The lean tree does neither, as this library does not.
+[The benchmark](https://github.com/faun-lang/benchmarks/tree/main/libraries/json)
+has both programs. These figures need the compiler of
+[faun#835](https://github.com/faun-lang/faun/pull/835).
+
 ## How to add to your project
 
 Each [release](https://github.com/faun-lang/json/releases)'s notes give the
