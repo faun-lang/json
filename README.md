@@ -53,8 +53,8 @@ expect Json.decode_str("[1,]", Json.nat).map_error(.message()) ==
 
 [`examples/round_trip.fn`](examples/round_trip.fn) has the record round
 trip and its errors, [`examples/nested.fn`](examples/nested.fn) reads nested
-values, and [`examples/basic.fn`](examples/basic.fn) shows a tagged union, a
-record holding other codecs, maps and `null`. The
+values and changes an object, and [`examples/basic.fn`](examples/basic.fn)
+shows a tagged union, a record holding other codecs, maps and `null`. The
 [documentation](https://faun-lang.github.io/json/) lists the API.
 
 ## How to add to your project
@@ -108,5 +108,8 @@ changes what users see; the minor version and 1.0 are the owner's decision.
   larger than 2^53 survives a round trip, where JavaScript and many
   libraries round it. A number with a fraction or an exponent is the
   nearest `F64`.
+- **A document cannot stop the program.** Nested arrays and objects use the
+  stack, so more than 512 levels are an error. So is a float too big to be
+  finite, which could not be written back.
 - **A float that is not finite is written `null`,** since it has no JSON
   spelling.

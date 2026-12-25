@@ -61,12 +61,9 @@ expect parse_point("{\"x\":1,").map_error(.message()) ==
 
 # Reads a point from standard input and writes it back, or what was wrong.
 app : {stdin: List(U8), *} -> Str
-app(input) -> (
-  Str.from_utf8(input.stdin) is Ok(text) else return "error: standard input is not UTF-8"
-  parse_point(text) is (
-    Ok(point) then point.to_json().pretty()
-    Error(error) then "error: ${error.message()}"
-  )
+app(input) -> Json.decode_utf8(input.stdin, Point.from_json) is (
+  Ok(point) then point.to_json().pretty()
+  Error(error) then "error: ${error.message()}"
 )
 
 main!(host) -> host.run_stdin!(app)

@@ -40,26 +40,44 @@ Json : [
   # fraction or an exponent is an `Int`, every digit kept; one with either is
   # the nearest `F64`, and one too big to be finite fails with `NumberTooBig`.
   # Arrays and objects may nest 512 deep; deeper fails with `NestedTooDeep`.
+  # See also `from_utf8`.
   from_str : Str -> Result(Json, ParseError)
   from_str(text) -> parse(text.to_utf8())
   expect Json.from_str(" [1, \"a\", null] ") == Ok(Array([Int(1), String("a"), Null]))
   expect Json.from_str("[1,]").is_error()
 
+  # Parses JSON text from its UTF-8 bytes, as a file or a request gives them.
+  #
+  # Bytes that are not UTF-8 inside a string fail with `InvalidUnicode`, and
+  # elsewhere with `UnexpectedToken`. See also `from_str`.
+  from_utf8 : List(U8) -> Result(Json, ParseError)
+  from_utf8(bytes) -> parse(bytes)
+  expect Json.from_utf8("[true]".to_utf8()) == Ok(Array([Bool(True)]))
+  expect Json.from_utf8(['"', 0xff, '"']).is_error()
+
   # Parses JSON text and decodes it by a decoder, or returns the
   # `DecodeError` of either step.
   #
   # Text that is not JSON fails with `InvalidJson` and its `ParseError`. See
-  # also `from_str`, which only parses.
+  # also `from_str`, which only parses, and `decode_utf8`.
   decode_str : (Str, Json -> Decode(a)) -> Result(a, DecodeError)
-  decode_str(text, decode) -> (
-    value = from_str(text).map_error(InvalidJson)?
-    decode(value).result()
-  )
+  decode_str(text, decode) -> decode_utf8(text.to_utf8(), decode)
   expect Json.decode_str("[1, 2]", .array(Json.nat)) == Ok([1, 2])
   expect Json.decode_str("[1, -2]", .array(Json.nat)) ==
     Error(AtIndex(1, Expected("natural number")))
   expect Json.decode_str("[1,", Json.nat).map_error(.message()) ==
     Error("unexpected end of JSON input at line 1, column 4")
+
+  # Parses JSON text from its UTF-8 bytes and decodes it by a decoder, or
+  # returns the `DecodeError` of either step.
+  #
+  # See also `decode_str`.
+  decode_utf8 : (List(U8), Json -> Decode(a)) -> Result(a, DecodeError)
+  decode_utf8(bytes, decode) -> (
+    value = from_utf8(bytes).map_error(InvalidJson)?
+    decode(value).result()
+  )
+  expect Json.decode_utf8("[1, 2]".to_utf8(), .array(Json.nat)) == Ok([1, 2])
 
   # Renders the tree as compact JSON text, every member and element in order.
   #
@@ -109,6 +127,32 @@ Json : [
   expect Array([Int(5), Int(6)]).at(1) == Ok(Int(6))
   expect Array([Int(5)]).at(1) == Error(MissingIndex(1))
   expect Null.at(0) == Error(Expected("array"))
+
+  # Changing an object ------------------------------------------------------
+
+  # Returns the object with the member set to a value, or fails with
+  # `Expected("object")` when the tree is not an object.
+  #
+  # A member of that name keeps its place, and a new one goes last. Of a name
+  # written twice, the first is set and the others are removed. See also
+  # `remove`.
+  insert : (Json, Str, Json) -> Result(Json, DecodeError)
+  insert(Object(members), name, value) -> Ok(Object(with_member(members, name, value)))
+  insert(_, _, _) -> Error(Expected("object"))
+  expect Object([("a", Int(1)), ("b", Int(2))]).insert("a", Null) ==
+    Ok(Object([("a", Null), ("b", Int(2))]))
+  expect Object([("a", Int(1))]).insert("b", Null) == Ok(Object([("a", Int(1)), ("b", Null)]))
+  expect Null.insert("a", Null) == Error(Expected("object"))
+
+  # Returns the object without the members of a name, or fails with
+  # `Expected("object")` when the tree is not an object.
+  #
+  # An object without the name is returned as it is. See also `insert`.
+  remove : (Json, Str) -> Result(Json, DecodeError)
+  remove(Object(members), name) -> Ok(Object(members.drop_if(|(key, _)| key == name)))
+  remove(_, _) -> Error(Expected("object"))
+  expect Object([("a", Int(1)), ("b", Int(2))]).remove("a") == Ok(Object([("b", Int(2))]))
+  expect Object([("a", Int(1))]).remove("b") == Ok(Object([("a", Int(1))]))
 
   # Decoding a tree ----------------------------------------------------------
 
@@ -178,6 +222,13 @@ Json : [
   expect Int(-9007199254740993).f64().result() == Ok(-9007199254740992.0)
   expect Int(Int.of_nat(10.pow(400))).f64().result() == Ok(F64.infinity)
 
+  # Decodes any number as an `F32`, or fails with `Expected("number")`.
+  #
+  # The number is rounded to an `F64` first.
+  f32 : Json -> Decode(F32)
+  f32(value) -> f64(value).map(F32.round_of_f64)
+  expect Float(0.1).f32().result() == Ok(0.1)
+
   # Decodes a string through a converter, such as a tag's own reader, or fails
   # with `Expected("string")`.
   #
@@ -206,6 +257,8 @@ Json : [
   object_of(_, _) -> Decode.Failed(Expected("object"))
 
   # Decodes a value by a decoder, or returns `Error(Missing)` for `null`.
+  #
+  # `of_nullable` encodes the result. See also `Fields.nullable`.
   nullable : (Json, Json -> Decode(a)) -> Decode(Result(a, [Missing]))
   nullable(Null, _) -> Decoded(Error(Missing), [])
   nullable(value, decode) -> decode(value).map(Ok)
@@ -251,6 +304,20 @@ Json : [
   # `encode` writes one that is not finite as `null`.
   of_f64 : F64 -> Json
   of_f64(x) -> Float(x)
+
+  # Returns a JSON number, the shortest decimal that is nearest to the `F32`.
+  #
+  # `encode` writes one that is not finite as `null`.
+  of_f32 : F32 -> Json
+  of_f32(x) -> Float(F64.from_str(x.inspect()).ok_or(F64.of_f32(x)))
+  expect Json.of_f32(0.1).encode() == "0.1"
+
+  # Encodes a value by an encoder, or `Error(Missing)` as `null`.
+  of_nullable : (Result(a, [Missing]), a -> Json) -> Json
+  of_nullable(Ok(value), encode) -> encode(value)
+  of_nullable(Error(Missing), _) -> Null
+  expect Json.of_nullable(Ok(4), Json.of_nat) == Int(4)
+  expect Json.of_nullable(Error(Missing), Json.of_nat) == Null
 
   # Encodes a list as an array, each element by an encoder.
   of_list : (List(a), a -> Json) -> Json
@@ -507,6 +574,21 @@ Fields : Result(List((Str, Json)), DecodeError).(
   # Looks up a member by name and decodes it as an `F64`.
   f64 : (Fields, Str) -> Field(F64)
   f64(fields, name) -> field(fields, name, Json.f64)
+
+  # Looks up a member by name and decodes it as an `F32`.
+  f32 : (Fields, Str) -> Field(F32)
+  f32(fields, name) -> field(fields, name, Json.f32)
+
+  # Decodes a member by a decoder, or returns `Error(Missing)` where the member
+  # is absent or `null`.
+  #
+  # To tell those two apart, pass `field` the decoder `.nullable(decode)`.
+  nullable : (Fields, Str, Json -> Decode(a)) -> Decode(Result(a, [Missing]))
+  nullable(fields, name, decode) ->
+    field(fields, name, .nullable(decode)).default(Error(Missing))
+  expect Fields.of(Object([("a", Null)])).nullable("a", Json.nat).result() == Ok(Error(Missing))
+  expect Fields.of(Object([])).nullable("a", Json.nat).result() == Ok(Error(Missing))
+  expect Fields.of(Object([("a", Int(4))])).nullable("a", Json.nat).result() == Ok(Ok(4))
 )
 
 # Parsing ------------------------------------------------------------------
@@ -825,6 +907,13 @@ member_decoded : (Decode(a), Str, List((Str, Json)), Json -> Decode(a), Map(Str,
 member_decoded(Decode.Failed(error), name, _, _, _) -> Decode.Failed(AtField(name, error))
 member_decoded(Decoded(found, _), name, rest, decode, map) ->
   decode_members(rest, decode, map.insert(name, found))
+
+# The first member of the name, if any, set to the value, and no other of it.
+with_member : (List((Str, Json)), Str, Json) -> List((Str, Json))
+with_member(members, name, value) -> (
+  (before, from) = members.split_at(members.find_index(|(key, _)| key == name).ok_or(members.size()))
+  before.append((name, value)).concat(from.drop_if(|(key, _)| key == name))
+)
 
 # Rendering ----------------------------------------------------------------
 
