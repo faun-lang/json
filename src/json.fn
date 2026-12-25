@@ -101,18 +101,18 @@ Json : [
   # when there is none.
   #
   # A value that is not an object fails with `Expected("object")`. Of a name
-  # written twice, the first is returned. Its error is a `DecodeError`, as a
-  # leaf decoder's is, so a path of `get`, `at` and a decoder chains with
-  # `try_map` or `?`. See also `at`.
+  # written twice, the last is returned, as JavaScript does. Its error is a
+  # `DecodeError`, as a leaf decoder's is, so a path of `get`, `at` and a
+  # decoder chains with `try_map` or `?`. See also `at`.
   get : (Json, Str) -> Result(Json, DecodeError)
-  get(Object(members), name) -> members
-    .find(|(key, _)| key == name)
-    .map(|(_, member)| member)
-    .set_error(MissingField(name))
+  get(Object([*_, (key, member)]), name) if key == name then Ok(member)
+  get(Object([*rest, _]), name) -> Object(rest).get(name)
+  get(Object([]), name) -> Error(MissingField(name))
   get(_, _) -> Error(Expected("object"))
   expect Object([("a", Int(1))]).get("a") == Ok(Int(1))
   expect Object([("a", Int(1))]).get("b") == Error(MissingField("b"))
   expect Int(1).get("a") == Error(Expected("object"))
+  expect Object([("a", Int(1)), ("a", Int(2))]).get("a") == Ok(Int(2))
   expect Object([("a", Object([("b", Int(2))]))]).get("a").try_map(.get("b")).try_map(.int().result()) ==
     Ok(2)
 
@@ -515,7 +515,8 @@ Fields : Result(List((Str, Json)), DecodeError).(
   # Returns the decode, letting members nothing read pass, for input that may
   # grow.
   #
-  # Of a name written twice, the first is read. See also `finish`.
+  # Of a name written twice, the last is read, as `Json.get` does. See also
+  # `finish`.
   finish_loose : (Fields, Decode(a)) -> Decode(a)
   finish_loose(Fields(Ok(_)), decoded) -> decoded.map(|value| value)
   finish_loose(Fields(Error(error)), _) -> Decode.Failed(error)
@@ -524,7 +525,7 @@ Fields : Result(List((Str, Json)), DecodeError).(
   #
   # A failure inside the member is reported with `AtField` and its name.
   field : (Fields, Str, Json -> Decode(a)) -> Field(a)
-  field(Fields(Ok(members)), name, decode) -> scan_field(members, name, decode, 0)
+  field(Fields(Ok(members)), name, decode) -> scan_field(members, name, decode)
   field(Fields(Error(error)), _, _) -> Field.Failed(error)
 
   # Looks up a member by name and decodes it by its type's own `from_json`.
@@ -850,11 +851,12 @@ claimed : (Decode(b), List(Nat)) -> Decode(b)
 claimed(Decode.Failed(error), _) -> Decode.Failed(error)
 claimed(Decoded(value, used_b), used_a) -> Decoded(value, used_a.concat(used_b))
 
-# The first member named `wanted`, from place `at`, by `decode`.
-scan_field : (List((Str, Json)), Str, Json -> Decode(a), Nat) -> Field(a)
-scan_field([], wanted, _, _) -> Absent(wanted)
-scan_field([(name, value), *_], wanted, decode, at) if name == wanted then found_field(decode(value), wanted, at)
-scan_field([_, *rest], wanted, decode, at) -> scan_field(rest, wanted, decode, at + 1)
+# The last member named `wanted`, by `decode`.
+scan_field : (List((Str, Json)), Str, Json -> Decode(a)) -> Field(a)
+scan_field([], wanted, _) -> Absent(wanted)
+scan_field([*before, (name, value)], wanted, decode) if name == wanted then
+  found_field(decode(value), wanted, before.size())
+scan_field([*before, _], wanted, decode) -> scan_field(before, wanted, decode)
 
 found_field : (Decode(a), Str, Nat) -> Field(a)
 found_field(Decode.Failed(error), name, _) -> Field.Failed(AtField(name, error))
@@ -868,7 +870,7 @@ finish_object(_, Decode.Failed(error)) -> Decode.Failed(error)
 finish_object(members, Decoded(value, used)) -> marked(used, List.repeat(False, members.size())) is (
   Error(_) then Decode.Failed(OverlappingFields)
   Ok(_) if used.size() == members.size() then Decoded(value, [])
-  Ok(marks) then Decode.Failed(unread(members.zip(marks), []))
+  Ok(marks) then Decode.Failed(unread(members.zip(marks)))
 )
 
 # `marks` with each of `places` set, rejected where one already is.
@@ -878,14 +880,14 @@ marked([place, *rest], marks)
   if marks.get(place).ok_or(False) then Error(Overlap)
   else marked(rest, marks.set(place, True))
 
-# Why the first member not marked was not read, `read` holding the names of
-# those before it that were.
-unread : (List(((Str, Json), Bool)), List(Str)) -> DecodeError
-unread([((name, _), True), *rest], read) -> unread(rest, [name, *read])
-unread([((name, _), False), *_], read)
-  if read.contains(name) then DuplicateField(name)
-  else UnknownField(name)
-unread([], _) -> OverlappingFields
+# Why the first member not marked was not read: a member of the same name
+# was, or nothing read the name.
+unread : List(((Str, Json), Bool)) -> DecodeError
+unread(members) -> members.find(|(_, is_read)| !is_read) is (
+  Ok(((name, _), _)) if members.any(|((other, _), is_read)| is_read & other == name) then DuplicateField(name)
+  Ok(((name, _), _)) then UnknownField(name)
+  Error(Missing) then OverlappingFields
+)
 
 # An array's elements from `index` on, `done` holding those decoded so far
 # backwards. A loop, so an array of any length is read in constant stack.
@@ -1058,7 +1060,7 @@ expect Json.from_str("{\"users\":[{\"name\":\"Ada\"}]}").map(first_user_name) ==
 expect Object([]).get("x") == Error(MissingField("x")) & Array([Null]).at(1) == Error(MissingIndex(1))
 
 # A strict object rejects a member nothing read, a second of a name read as
-# written twice; a loose one reads the first. Reading one member twice is
+# written twice; a loose one reads the last. Reading one member twice is
 # an overlap.
 pair : (Str, Bool) -> Result({a: Nat, b: Nat}, DecodeError)
 pair(text, strict) -> (
@@ -1077,6 +1079,6 @@ doubled(value) -> (
 expect pair("{\"b\":2,\"a\":1}", True) == Ok({a: 1, b: 2})
 expect pair("{\"a\":1,\"b\":2,\"a\":3}", True) == Error(DuplicateField("a"))
 expect pair("{\"a\":1,\"b\":2,\"c\":3}", True) == Error(UnknownField("c"))
-expect pair("{\"a\":1,\"b\":2,\"a\":3,\"c\":4}", False) == Ok({a: 1, b: 2})
+expect pair("{\"a\":1,\"b\":2,\"a\":3,\"c\":4}", False) == Ok({a: 3, b: 2})
 expect pair("{\"a\":1}", True) == Error(MissingField("b"))
 expect doubled(Object([("a", Int(1))])).result() == Error(OverlappingFields)

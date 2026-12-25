@@ -98,7 +98,11 @@ changes what users see; the minor version and 1.0 are the owner's decision.
 - **Each member says what its absence means:** an error, a default, or an
   explicit missing value.
 - **Unknown and repeated members are errors by default.** A loose finish
-  accepts them and reads the first of a name written twice.
+  accepts them and reads the last of a name written twice, as `get` and
+  most other parsers do.
+- **An object is a list of its members.** It keeps their order and every
+  name written twice, and most objects are small. To look up many names in
+  a large one, decode it to a `Map` with `object_of`.
 - **A decode error says where it failed,** as a path of field names and
   array indices.
 - **The grammar is RFC 8259's exactly,** so `[1,]` and `01` are rejected.
