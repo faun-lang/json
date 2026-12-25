@@ -159,14 +159,14 @@ Json : [
 
   # Decodes a string.
   string : Json -> Decode(Str)
-  string(String(text)) -> Decoded(text, [])
+  string(String(text)) -> Decode.of(text)
   string(value) -> unexpected("a string", value)
   expect String("hi").string().result() == Ok("hi")
   expect Int(1).string().result() == Error(Unexpected("a string", Int(1)))
 
   # Decodes `true` or `false`.
   boolean : Json -> Decode(Bool)
-  boolean(Bool(found)) -> Decoded(found, [])
+  boolean(Bool(found)) -> Decode.of(found)
   boolean(value) -> unexpected("a boolean", value)
   expect Bool(True).boolean().result() == Ok(True)
 
@@ -174,7 +174,7 @@ Json : [
   #
   # A number with a fraction or an exponent is not an integer, even `1.0`.
   int : Json -> Decode(Int)
-  int(Int(n)) -> Decoded(n, [])
+  int(Int(n)) -> Decode.of(n)
   int(value) -> unexpected("an integer", value)
   expect Int(-3).int().result() == Ok(-3)
   expect Float(1.0).int().result() == Error(Unexpected("an integer", Float(1.0)))
@@ -211,10 +211,10 @@ Json : [
   #
   # An integer is rounded to the nearest `F64`.
   f64 : Json -> Decode(F64)
-  f64(Float(x)) -> Decoded(x, [])
+  f64(Float(x)) -> Decode.of(x)
   f64(Int(n)) -> (
     magnitude = F64.round_of_decimal(n.abs(), 0)
-    Decoded(if n.is_negative() then magnitude.neg() else magnitude, [])
+    Decode.of(if n.is_negative() then magnitude.neg() else magnitude)
   )
   f64(value) -> unexpected("a number", value)
   expect Int(2).f64().result() == Ok(2.0)
@@ -262,7 +262,7 @@ Json : [
   #
   # `of_nullable` encodes the result. See also `Fields.nullable`.
   nullable : (Json, Json -> Decode(a)) -> Decode(Result(a, [Missing]))
-  nullable(Null, _) -> Decoded(Error(Missing), [])
+  nullable(Null, _) -> Decode.of(Error(Missing))
   nullable(value, decode) -> decode(value).map(Ok)
   expect Null.nullable(Json.nat).result() == Ok(Error(Missing))
   expect Int(4).nullable(Json.nat).result() == Ok(Ok(4))
@@ -445,6 +445,11 @@ DecodeError : [
 # It also carries which members of an object it read, so `Fields.finish` can
 # reject a member no field read, or one read twice.
 Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
+  # Returns a value that is decoded already, such as a variant with no members.
+  of : a -> Decode(a)
+  of(value) -> Decoded(value, [])
+  expect Decode.of(1).result() == Ok(1)
+
   # Combines two decodes into one, or fails with the first one's error.
   #
   # A record builder pairs a record's fields this way:
@@ -469,7 +474,7 @@ Decode(a) : [Decoded(a, List(Nat)), Failed(DecodeError)].(
   # Returns the result as a decode, so a path read with `get` and `at` can be
   # used where a decoder is needed, as inside `array`.
   of_result : Result(a, DecodeError) -> Decode(a)
-  of_result(Ok(value)) -> Decoded(value, [])
+  of_result(Ok(value)) -> Decode.of(value)
   of_result(Error(error)) -> Failed(error)
   expect Decode.of_result(Ok(1)).result() == Ok(1)
   expect Array([Object([("n", Int(4))])])
@@ -502,14 +507,14 @@ Field(a) : [Absent(Str), Value(Nat, a), Failed(DecodeError)].(
 
   # Returns the member's decode, or the default when it is absent.
   default : (Field(a), a) -> Decode(a)
-  default(Absent(_), fallback) -> Decoded(fallback, [])
+  default(Absent(_), fallback) -> Decode.of(fallback)
   default(Value(place, value), _) -> Decoded(value, [place])
   default(Failed(error), _) -> Decode.Failed(error)
   expect Fields.of(Object([])).nat("a").default(0).result() == Ok(0)
 
   # Returns the member's decode as `Ok`, or `Error(Missing)` when it is absent.
   optional : Field(a) -> Decode(Result(a, [Missing]))
-  optional(Absent(_)) -> Decoded(Error(Missing), [])
+  optional(Absent(_)) -> Decode.of(Error(Missing))
   optional(Value(place, value)) -> Decoded(Ok(value), [place])
   optional(Failed(error)) -> Decode.Failed(error)
   expect Fields.of(Object([("a", Int(1))])).nat("a").optional().result() == Ok(Ok(1))
@@ -871,7 +876,7 @@ unexpected(expected, found) -> Decode.Failed(Unexpected(expected, found))
 natural : (Json, Str, Nat -> Result(a, e)) -> Decode(a)
 natural(value is Int(n), expected, convert) ->
   Nat.from_int(n).set_error({}).try_map(|size| convert(size).set_error({})) is (
-    Ok(found) then Decoded(found, [])
+    Ok(found) then Decode.of(found)
     Error(_) then unexpected(expected, value)
   )
 natural(value, expected, _) -> unexpected(expected, value)
@@ -936,7 +941,7 @@ finish_object : (List((Str, Json)), Decode(a)) -> Decode(a)
 finish_object(_, Decode.Failed(error)) -> Decode.Failed(error)
 finish_object(members, Decoded(value, used)) -> marked(used, List.repeat(False, members.size())) is (
   Error(_) then Decode.Failed(OverlappingFields)
-  Ok(_) if used.size() == members.size() then Decoded(value, [])
+  Ok(_) if used.size() == members.size() then Decode.of(value)
   Ok(marks) then Decode.Failed(unread(members.zip(marks)))
 )
 
@@ -959,7 +964,7 @@ unread(members) -> members.find(|(_, is_read)| !is_read) is (
 # An array's elements from `index` on, `done` holding those decoded so far
 # backwards. A loop, so an array of any length is read in constant stack.
 decode_values : (List(Json), Json -> Decode(a), Nat, List(a)) -> Decode(List(a))
-decode_values([], _, _, done) -> Decoded(done.reverse(), [])
+decode_values([], _, _, done) -> Decode.of(done.reverse())
 decode_values([value, *rest], decode, index, done) -> decode(value) is (
   Decode.Failed(error) then Decode.Failed(AtIndex(index, error))
   Decoded(found, _) then decode_values(rest, decode, index + 1, [found, *done])
@@ -967,7 +972,7 @@ decode_values([value, *rest], decode, index, done) -> decode(value) is (
 
 # An object's members into `map`, each value by `decode`.
 decode_members : (List((Str, Json)), Json -> Decode(a), Map(Str, a)) -> Decode(Map(Str, a))
-decode_members([], _, map) -> Decoded(map, [])
+decode_members([], _, map) -> Decode.of(map)
 decode_members([(name, _), *], _, map) if map.contains(name) then Decode.Failed(DuplicateField(name))
 decode_members([(name, value), *rest], decode, map) ->
   member_decoded(decode(value), name, rest, decode, map)

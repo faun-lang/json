@@ -14,7 +14,7 @@ package {
 
 import json {
   Json, String,
-  ParseError, DecodeError, Decode, Decoded, Failed, Fields,
+  ParseError, DecodeError, Decode, Failed, Fields,
   InvalidValue
 }
 
@@ -62,7 +62,7 @@ Event : [Click(U16, U16), Scroll(Int), Quit].(
     y: fields.u16("y").required(),
   }.map(|{x, y}| Click(x, y))
   body("scroll", fields) -> fields.int("amount").required().map(Scroll)
-  body("quit", _) -> Decoded(Quit, [])
+  body("quit", _) -> Decode.of(Quit)
   body(other, _) -> Failed(InvalidValue("unknown event `${other}`"))
 
   to_json : Event -> Json
