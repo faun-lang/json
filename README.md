@@ -65,22 +65,22 @@ faster.
 
 | Work                                    | Time  |
 | --------------------------------------- | ----: |
-| Parse a message                         | 0.41× |
-| Parse floats                            | 0.96× |
-| Parse text with escapes                 | 0.76× |
-| Parse a message, lean Rust tree         | 0.80× |
-| Parse floats, lean Rust tree            | 1.23× |
-| Parse text with escapes, lean Rust tree | 1.52× |
-| Parse and decode records                | 1.70× |
-| Encode records                          | 2.25× |
-| Encode floats                           | 3.59× |
-| Encode text with escapes                | 3.30× |
-| Encode a message, indented              | 1.29× |
+| Parse a message                         | 0.41x |
+| Parse floats                            | 0.96x |
+| Parse text with escapes                 | 0.76x |
+| Parse a message, lean Rust tree         | 0.80x |
+| Parse floats, lean Rust tree            | 1.23x |
+| Parse text with escapes, lean Rust tree | 1.52x |
+| Parse and decode records                | 1.70x |
+| Encode records                          | 2.25x |
+| Encode floats                           | 3.59x |
+| Encode text with escapes                | 3.30x |
+| Encode a message, indented              | 1.29x |
 
 The parsing rows compare with `serde_json::Value`, which copies each string
 and hashes each name. The lean tree does neither, as this library does not.
 [The benchmark](https://github.com/faun-lang/benchmarks/tree/main/libraries/json)
-has both programs. These figures need the compiler of
+has both programs. These figures need a compiler with
 [faun#835](https://github.com/faun-lang/faun/pull/835).
 
 ## How to add to your project
@@ -96,8 +96,7 @@ that `faun docs` writes to GitHub Pages.
 
 Versions follow semver as Faun reads it for 0.x: a breaking change bumps
 the minor version, anything else (a new function, a fix, a documentation
-change) the patch version. Agents tag patch releases themselves when a merge
-changes what users see; the minor version and 1.0 are the owner's decision.
+change) the patch version.
 
 ## Decisions
 
@@ -142,3 +141,7 @@ changes what users see; the minor version and 1.0 are the owner's decision.
   finite, which could not be written back.
 - **A float that is not finite is written `null`,** since it has no JSON
   spelling.
+
+## License
+
+[Zero-Clause BSD](LICENSE), as Faun is.
