@@ -111,7 +111,7 @@ Json : [
   # `DecodeError`, like that of a decoder, so you can chain `get`, `at` and a
   # decoder with `try_map` or `?`. See also `at`.
   get : (Json, Str) -> Result(Json, DecodeError)
-  get(Object([*_, (key, member)]), name) if key == name then Ok(member)
+  get(Object([*, (key, member)]), name) if key == name then Ok(member)
   get(Object([*rest, _]), name) -> Object(rest).get(name)
   get(Object([]), name) -> Error(MissingField(name))
   get(value, _) -> Error(Unexpected("an object", value))
@@ -216,10 +216,7 @@ Json : [
   # An integer is rounded to the nearest `F64`.
   f64 : Json -> Decode(F64)
   f64(Float(x)) -> Decode.of(x)
-  f64(Int(n)) -> (
-    magnitude = F64.round_of_decimal(n.abs(), 0)
-    Decode.of(if n.is_negative() then magnitude.neg() else magnitude)
-  )
+  f64(Int(n)) -> Decode.of(F64.round_of_int(n))
   f64(value) -> unexpected("a number", value)
   expect Int(2).f64().result() == Ok(2.0)
   expect Int(9007199254740993).f64().result() == Ok(9007199254740992.0)
@@ -246,7 +243,13 @@ Json : [
   #
   # An element that fails is reported with `AtIndex` and its index.
   array : (Json, Json -> Decode(a)) -> Decode(List(a))
-  array(Array(values), decode) -> decode_values(values, decode, 0, [])
+  array(Array(values), decode) -> (
+    items = values.try_fold([], |done, value| (
+      item = decode(value).result().map_error(|error| AtIndex(done.size(), error))?
+      Ok(done.append(item))
+    ))
+    Decode.of_result(items)
+  )
   array(value, _) -> unexpected("an array", value)
   expect Array([Int(1), Int(2)]).array(Json.nat).result() == Ok([1, 2])
   expect Array([Int(1), Null]).array(Json.nat).result() ==
@@ -257,11 +260,23 @@ Json : [
   # The map keeps the members' order. A name written twice fails with
   # `DuplicateField`.
   object_of : (Json, Json -> Decode(a)) -> Decode(Map(Str, a))
-  object_of(Object(members), decode) -> decode_members(members, decode, Map.empty)
+  object_of(Object(members), decode) -> (
+    entries = members.try_fold(Map.empty, |map, (name, value)| (
+      if map.contains(name) return Error(DuplicateField(name))
+      item = decode(value).result().map_error(|error| AtField(name, error))?
+      Ok(map.insert(name, item))
+    ))
+    Decode.of_result(entries)
+  )
   object_of(value, _) -> unexpected("an object", value)
-  expect Object([("a", Int(1))]).object_of(Json.nat).result() == Ok(Map.of_list([("a", 1)]))
-  expect Object([("a", Int(1)), ("a", Int(2))]).object_of(Json.nat).result() ==
-    Error(DuplicateField("a"))
+  expect Object([("a", Int(1))]).object_of(Json.nat).result()
+    == Ok(Map.of_list([("a", 1)]))
+  expect Object([("a", Int(1)), ("a", Int(2))]).object_of(Json.nat).result()
+    == Error(DuplicateField("a"))
+  expect Object([("a", Int(1)), ("a", Null)]).object_of(Json.nat).result()
+    == Error(DuplicateField("a"))
+  expect Object([("a", Int(1)), ("b", Null)]).object_of(Json.nat).result()
+    == Error(AtField("b", Unexpected("a natural number", Null)))
 
   # Decodes a value by a decoder, or returns `Error(Missing)` for `null`.
   #
@@ -693,7 +708,7 @@ parse_value(bytes, depth) -> skip_space(bytes) is (
     (text, after) = parse_text(rest)?
     Ok((String(text), after))
   )
-  at is ['[' | '{', *_] if depth == 0 then Error((NestedTooDeep, at))
+  at is ['[' | '{', *] if depth == 0 then Error((NestedTooDeep, at))
   ['[', *rest] then skip_space(rest) is (
     [']', *after] then Ok((Array([]), after))
     values then parse_array(values, [], depth - 1)
@@ -702,7 +717,7 @@ parse_value(bytes, depth) -> skip_space(bytes) is (
     ['}', *after] then Ok((Object([]), after))
     members then parse_object(members, [], depth - 1)
   )
-  at is ['-' | '0'..'9', *_] then parse_number(at)
+  at is ['-' | '0'..'9', *] then parse_number(at)
   at then stopped(UnexpectedToken, at)
 )
 
@@ -850,56 +865,45 @@ hex_digit(b is 'a'..'f') -> Ok(b.to_nat() - 'a' + 10)
 hex_digit(b is 'A'..'F') -> Ok(b.to_nat() - 'A' + 10)
 hex_digit(_) -> Error(NotHex)
 
-# A number at the start of `bytes`. Its text is the longest run of characters
-# that can occur in a number. All of it must be one number: an optional `-`,
-# then `0` or digits that do not start with `0`, then an optional fraction and
-# exponent.
+# A leading zero is the entire integer part. A fraction and an exponent
+# each require at least one digit.
 parse_number : List(U8) -> Parsed(Json)
 parse_number(bytes) -> (
-  text = bytes.keep_while(in_number)
-  rest = bytes.drop(text.size())
-  if number_end(text) is Error((problem, unread)) return Error((problem, unread.concat(rest)))
-  if text.any(|byte| byte is ('.' | 'e' | 'E')) then (
-    number = F64.from_utf8(text).set_error((InvalidNumber, bytes))?
-    if number.is_finite() then Ok((Float(number), rest)) else Error((NumberTooBig, bytes))
+  unsigned = bytes is (
+    ['-', *digits] then digits
+    _ then bytes
   )
-  else Ok((Int(Int.from_utf8(text).set_error((InvalidNumber, bytes))?), rest))
+  after_integer = unsigned is (
+    ['0', *rest] then rest
+    _ then after_digits(unsigned)?
+  )
+  after_fraction = after_integer is (
+    ['.', *rest] then after_digits(rest)?
+    _ then after_integer
+  )
+  rest = after_fraction is (
+    ['e' | 'E', '+' | '-', *digits] then after_digits(digits)?
+    ['e' | 'E', *digits] then after_digits(digits)?
+    _ then after_fraction
+  )
+  # In `01` and `2-3`, the second byte belongs to the invalid number.
+  if rest is ['0'..'9' | '-' | '+' | '.' | 'e' | 'E', *] return
+    Error((InvalidNumber, rest))
+  text = bytes.keep(bytes.size() - rest.size())
+  if after_integer is ['.' | 'e' | 'E', *] then (
+    number = F64.from_utf8(text).set_error((InvalidNumber, bytes))?
+    if number.is_finite() then Ok((Float(number), rest))
+    else Error((NumberTooBig, bytes))
+  )
+  else (
+    number = Int.from_utf8(text).set_error((InvalidNumber, bytes))?
+    Ok((Int(number), rest))
+  )
 )
 
-in_number : U8 -> Bool
-in_number(b) -> b.is_ascii_digit() | b == '-' | b == '+' | b == '.' | b == 'e' | b == 'E'
-
-# Succeeds when all of `text` is one number. Otherwise the error gives the point
-# where it stops being one.
-number_end : List(U8) -> Result({}, Stop)
-number_end(['-', *rest]) -> magnitude_end(rest)
-number_end(text) -> magnitude_end(text)
-
-magnitude_end : List(U8) -> Result({}, Stop)
-magnitude_end(['0', *rest]) -> integer_end(rest)
-magnitude_end(text is [first, *_]) if first.is_ascii_digit() then integer_end(text.drop_while(.is_ascii_digit()))
-magnitude_end(text) -> Error((InvalidNumber, text))
-
-# Checks the text after the integer part. A digit here follows a leading zero,
-# as in `01`.
-integer_end : List(U8) -> Result({}, Stop)
-integer_end(text is [next, *_]) if next.is_ascii_digit() then Error((InvalidNumber, text))
-integer_end(['.', *rest]) -> fraction_end(digits_end(rest)?)
-integer_end(text) -> fraction_end(text)
-
-fraction_end : List(U8) -> Result({}, Stop)
-fraction_end([e, sign, *rest]) if (e == 'e' | e == 'E') & (sign == '+' | sign == '-') then whole(digits_end(rest)?)
-fraction_end([e, *rest]) if e == 'e' | e == 'E' then whole(digits_end(rest)?)
-fraction_end(text) -> whole(text)
-
-# The text after one or more digits.
-digits_end : List(U8) -> Result(List(U8), Stop)
-digits_end(text is [first, *_]) if first.is_ascii_digit() then Ok(text.drop_while(.is_ascii_digit()))
-digits_end(text) -> Error((InvalidNumber, text))
-
-whole : List(U8) -> Result({}, Stop)
-whole([]) -> Ok({})
-whole(text) -> Error((InvalidNumber, text))
+after_digits : List(U8) -> Result(List(U8), Stop)
+after_digits(['0'..'9', *rest]) -> Ok(rest.drop_while(.is_ascii_digit()))
+after_digits(text) -> Error((InvalidNumber, text))
 
 # The error for `problem` at the point in `input` where `rest` begins. A column
 # counts characters, so UTF-8 continuation bytes are left out.
@@ -908,7 +912,7 @@ located(input, problem, rest) -> (
   read = input.keep(input.size() - rest.size())
   line = read.count(|b| b == '\n') + 1
   column = read.reverse().keep_while(|b| b != '\n').count(|b| b < 0x80 | b >= 0xc0) + 1
-  ParseError({problem: problem, line: line, column: column})
+  ParseError({problem, line, column})
 )
 
 # Decoding -----------------------------------------------------------------
@@ -1006,28 +1010,6 @@ unread(members) -> members.find(|(_, is_read)| !is_read) is (
   Error(Missing) then OverlappingFields
 )
 
-# Decodes an array's elements from `index`. `done` holds the elements decoded so
-# far, in reverse. It is a loop, so the stack stays constant for an array of any
-# length.
-decode_values : (List(Json), Json -> Decode(a), Nat, List(a)) -> Decode(List(a))
-decode_values([], _, _, done) -> Decode.of(done.reverse())
-decode_values([value, *rest], decode, index, done) -> decode(value) is (
-  Decode.Failed(error) then Decode.Failed(AtIndex(index, error))
-  Decoded(found, _) then decode_values(rest, decode, index + 1, [found, *done])
-)
-
-# Decodes an object's members into `map`, each value with `decode`.
-decode_members : (List((Str, Json)), Json -> Decode(a), Map(Str, a)) -> Decode(Map(Str, a))
-decode_members([], _, map) -> Decode.of(map)
-decode_members([(name, _), *], _, map) if map.contains(name) then Decode.Failed(DuplicateField(name))
-decode_members([(name, value), *rest], decode, map) ->
-  member_decoded(decode(value), name, rest, decode, map)
-
-member_decoded : (Decode(a), Str, List((Str, Json)), Json -> Decode(a), Map(Str, a)) -> Decode(Map(Str, a))
-member_decoded(Decode.Failed(error), name, _, _, _) -> Decode.Failed(AtField(name, error))
-member_decoded(Decoded(found, _), name, rest, decode, map) ->
-  decode_members(rest, decode, map.insert(name, found))
-
 # Sets the first member of the name to the value and removes the others. A new
 # name goes last.
 with_member : (List((Str, Json)), Str, Json) -> List((Str, Json))
@@ -1040,40 +1022,46 @@ with_member(members, name, value) -> (
 
 # `text`, then the value as `encode` writes it.
 write : (Str, Json) -> Str
-write(text, Null) -> text.concat("null")
-write(text, Bool(False)) -> text.concat("false")
-write(text, Bool(True)) -> text.concat("true")
+write(text, Null) -> "${text}null"
+write(text, Bool(False)) -> "${text}false"
+write(text, Bool(True)) -> "${text}true"
 write(text, Int(n)) -> text.concat(n.inspect())
 write(text, Float(x)) -> text.concat(if x.is_finite() then x.inspect() else "null")
 write(text, String(string)) -> write_string(text, string)
-write(text, Array(values)) -> write_separated(text.concat("["), values, ",", write).concat("]")
+write(text, Array(values)) ->
+  write_separated("${text}[", values, ",", write).concat("]")
 write(text, Object(members)) -> write_separated(
-  text.concat("{"),
+  "${text}{",
   members,
   ",",
-  |written, (name, value)| write(write_string(written, name).concat(":"), value),
+  |written, (name, value)| write("${write_string(written, name)}:", value),
 ).concat("}")
 
 # `text`, then the value as `pretty` writes it. `line` is a line feed and the
 # indent of the line the value starts on.
 write_indented : (Str, Json, Str) -> Str
-write_indented(text, Array([first, *rest]), line) -> (
-  inner = line.concat("  ")
+write_indented(text, Array(values is [_, *]), line) -> (
+  inner = "${line}  "
   write_separated(
-    text.concat("[").concat(inner),
-    [first, *rest],
-    ",".concat(inner),
+    "${text}[${inner}",
+    values,
+    ",${inner}",
     |written, value| write_indented(written, value, inner),
-  ).concat(line).concat("]")
+  )
+    .concat(line)
+    .concat("]")
 )
-write_indented(text, Object([first, *rest]), line) -> (
-  inner = line.concat("  ")
+write_indented(text, Object(members is [_, *]), line) -> (
+  inner = "${line}  "
   write_separated(
-    text.concat("{").concat(inner),
-    [first, *rest],
-    ",".concat(inner),
-    |written, (name, value)| write_indented(write_string(written, name).concat(": "), value, inner),
-  ).concat(line).concat("}")
+    "${text}{${inner}",
+    members,
+    ",${inner}",
+    |written, (name, value)|
+      write_indented("${write_string(written, name)}: ", value, inner),
+  )
+    .concat(line)
+    .concat("}")
 )
 write_indented(text, value, _) -> write(text, value)
 
@@ -1088,11 +1076,10 @@ write_separated(text, [first, *rest], separator, write_item) -> rest.fold(
 
 # `text`, then the string in quotes, with escapes where it needs them.
 write_string : (Str, Str) -> Str
-write_string(text, string) if string.to_utf8().all(is_plain) then
-  text.concat("\"").concat(string).concat("\"")
+write_string(text, string) if string.to_utf8().all(is_plain) then "${text}\"${string}\""
 write_string(text, string) -> (
   escaped = Str.from_utf8(string.to_utf8().flat_map(escape_byte)).ok_or("")
-  text.concat("\"").concat(escaped).concat("\"")
+  "${text}\"${escaped}\""
 )
 
 # The inverse of `unescaped`. Backspace and form feed are written as 8 and 12,
@@ -1118,13 +1105,16 @@ parses(text, expected) -> Json.from_str(text) == Ok(expected)
 
 stops : (Str, Problem, Nat, Nat) -> Bool
 stops(text, problem, line, column) ->
-  Json.from_str(text) == Error(ParseError({problem: problem, line: line, column: column}))
+  Json.from_str(text) == Error(ParseError({problem, line, column}))
 
 # An integer can be any size. A fraction or an exponent makes a float.
 expect parses("-12345678901234567890", Int(-12345678901234567890))
 expect parses("1.5", Float(1.5)) & parses("1e3", Float(1000.0)) & parses("-2.5E-3", Float(-0.0025))
 expect parses("0", Int(0)) & parses("-0", Int(0)) & parses("0.0", Float(0.0))
 expect stops("01", InvalidNumber, 1, 2) & stops("1.", InvalidNumber, 1, 3) & stops("-", InvalidNumber, 1, 2)
+expect parses("-0.25E+2", Float(-25.0))
+expect stops("[1e+,2]", InvalidNumber, 1, 5)
+expect stops("1.2.3", InvalidNumber, 1, 4)
 expect stops("1e", InvalidNumber, 1, 3) & stops("[1, 2-3]", InvalidNumber, 1, 6)
 
 # The grammar is exactly JSON's, so a comma must have another element after it.
